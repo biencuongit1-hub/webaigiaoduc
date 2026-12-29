@@ -79,6 +79,7 @@ export interface Exam {
   accessCode: string;
   status: 'published' | 'draft' | 'archived';
   targetClass?: string;
+  schemaVersion?: number;
 }
 
 export interface ViolationLog {

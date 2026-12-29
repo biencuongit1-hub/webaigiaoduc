@@ -113,7 +113,7 @@ export async function getExamsFromFirestore(): Promise<Exam[]> {
 export async function saveExamToFirestore(exam: Exam): Promise<void> {
   const path = `exams/${exam.id}`;
   try {
-    const cleanExam = sanitizeForFirestore(exam);
+    const cleanExam = sanitizeForFirestore({ ...exam, schemaVersion: 2 });
     await setDoc(doc(db, 'exams', exam.id), cleanExam);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);

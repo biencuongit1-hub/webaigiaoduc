@@ -17,13 +17,25 @@ import {
 } from './firebase';
 import firebaseConfig from '../../firebase-applet-config.json';
 
-const EXAMS_STORAGE_KEY = 'gvdm_azota_exams_v1';
-const SUBMISSIONS_STORAGE_KEY = 'gvdm_azota_submissions_v1';
+const LEGACY_EXAMS_STORAGE_KEY = 'gvdm_azota_exams_v1';
+const LEGACY_SUBMISSIONS_STORAGE_KEY = 'gvdm_azota_submissions_v1';
+const EXAMS_STORAGE_KEY = 'gvdm_azota_exams_v2';
+const SUBMISSIONS_STORAGE_KEY = 'gvdm_azota_submissions_v2';
 const FIREBASE_CONFIG_KEY = 'gvdm_firebase_config_v1';
 const USER_PROFILE_STORAGE_KEY = 'gvdm_current_user_profile_v1';
 const USERS_LIST_STORAGE_KEY = 'gvdm_all_user_profiles_v1';
 const DELETED_EXAMS_KEY = 'gvdm_deleted_exam_ids_v1';
 const SEEDED_INITIAL_KEY = 'gvdm_has_seeded_initial_v1';
+
+// Immediately purge stale v1 browser caches so old exams never flash or resurrect
+try {
+  if (typeof window !== 'undefined' && window.localStorage) {
+    window.localStorage.removeItem(LEGACY_EXAMS_STORAGE_KEY);
+    window.localStorage.removeItem(LEGACY_SUBMISSIONS_STORAGE_KEY);
+  }
+} catch {
+  // Ignore storage access errors
+}
 
 export const INITIAL_SAMPLE_USERS: UserProfile[] = [];
 
@@ -890,9 +902,8 @@ export const StorageService = {
   },
 
   resetDefaults(): void {
-    localStorage.setItem(EXAMS_STORAGE_KEY, JSON.stringify(INITIAL_SAMPLE_EXAMS));
-    localStorage.setItem(SUBMISSIONS_STORAGE_KEY, JSON.stringify(INITIAL_SAMPLE_SUBMISSIONS));
-    INITIAL_SAMPLE_EXAMS.forEach(ex => saveExamToFirestore(ex).catch(() => {}));
-    INITIAL_SAMPLE_SUBMISSIONS.forEach(sub => saveSubmissionToFirestore(sub).catch(() => {}));
+    // Keep database clean — never re-seed old demo exams into Firestore
+    localStorage.setItem(EXAMS_STORAGE_KEY, JSON.stringify([]));
+    localStorage.setItem(SUBMISSIONS_STORAGE_KEY, JSON.stringify([]));
   }
 };
