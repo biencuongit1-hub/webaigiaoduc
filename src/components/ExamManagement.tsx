@@ -22,7 +22,8 @@ import {
   Save,
   Award,
   Sparkles,
-  RefreshCw
+  RefreshCw,
+  Edit3
 } from 'lucide-react';
 import { Exam, ExamSubmission, EssayScoreDetail } from '../types';
 import { generateExamShareUrl } from '../utils/shareUrl';
@@ -33,6 +34,7 @@ interface ExamManagementProps {
   submissions: ExamSubmission[];
   onDeleteExam: (id: string) => void;
   onDeleteAllExams?: () => Promise<void> | void;
+  onEditExam?: (exam: Exam) => void;
   onTakeExam: (id: string) => void;
   onUpdateSubmission?: (submission: ExamSubmission) => void;
   onCreateNew: () => void;
@@ -43,6 +45,7 @@ export const ExamManagement: React.FC<ExamManagementProps> = ({
   submissions,
   onDeleteExam,
   onDeleteAllExams,
+  onEditExam,
   onTakeExam,
   onUpdateSubmission,
   onCreateNew
@@ -441,6 +444,18 @@ export const ExamManagement: React.FC<ExamManagementProps> = ({
                     <span>Thi thử</span>
                   </button>
 
+                  {onEditExam && (
+                    <button
+                      type="button"
+                      onClick={() => onEditExam(currentExam)}
+                      className="px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 hover:bg-amber-100 text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer"
+                      title="Chỉnh sửa nội dung, câu hỏi, đáp án và cài đặt của đề thi này"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      <span>Sửa đề thi</span>
+                    </button>
+                  )}
+
                   {/* Delete Exam Button */}
                   <button
                     type="button"
@@ -791,6 +806,18 @@ export const ExamManagement: React.FC<ExamManagementProps> = ({
                   >
                     <ExternalLink className="w-3.5 h-3.5" />
                   </button>
+
+                  {onEditExam && (
+                    <button
+                      type="button"
+                      onClick={() => onEditExam(ex)}
+                      className="px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 hover:bg-amber-100 font-bold text-xs flex items-center gap-1 transition-colors cursor-pointer"
+                      title="Chỉnh sửa đề thi này"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Sửa</span>
+                    </button>
+                  )}
 
                   {/* Delete Exam Button on Card */}
                   <button

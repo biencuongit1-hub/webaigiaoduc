@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { 
   Sparkles, 
   FileText, 
@@ -33,7 +33,8 @@ import {
   X,
   Lock,
   Download,
-  BookOpen
+  BookOpen,
+  Edit3
 } from 'lucide-react';
 import { Exam, Question, ExamSettings, QuestionType } from '../types';
 import { parseRawExamText, SAMPLE_RAW_EXAM_MIXED, EXAM_SAMPLE_PRESETS } from '../utils/parser';
@@ -44,37 +45,78 @@ import { downloadSampleDocx } from '../utils/sampleDocx';
 import { SampleExamGuideModal } from './SampleExamGuideModal';
 
 export interface ExamCreatorProps {
-  onSaveExam: (exam: Exam) => void;
+  editingExam?: Exam | null;
+  teacherName?: string;
+  onSaveExam: (exam: Exam) => Promise<void> | void;
   onNavigateToExam?: (examId: string) => void;
   onCancel?: () => void;
 }
 
+const DEFAULT_EXAM_SETTINGS: ExamSettings = {
+  shuffleQuestions: false,
+  shuffleOptions: true,
+  showResultImmediately: true,
+  showAnswers: true,
+  requireMinScoreForReview: false,
+  minScoreToShowResult: 5.0,
+  requireFullName: true,
+  requireClass: true,
+  requireStudentId: false,
+  antiCheatProctoring: true,
+  maxTabSwitchWarnings: 3,
+  allowedAttempts: 1,
+  password: ''
+};
+
 export const ExamCreator: React.FC<ExamCreatorProps> = ({
+  editingExam = null,
+  teacherName,
   onSaveExam,
   onNavigateToExam,
   onCancel
 }) => {
+  const isEditMode = Boolean(editingExam);
+
   // Method tab: 'raw_text' | 'ai_generate' | 'manual'
-  const [method, setMethod] = useState<'raw_text' | 'ai_generate' | 'manual'>('raw_text');
+  const [method, setMethod] = useState<'raw_text' | 'ai_generate' | 'manual'>(
+    editingExam ? 'manual' : 'raw_text'
+  );
 
   // Basic Info
-  const [title, setTitle] = useState('Đề kiểm tra Giữa kì - Trường THCS Nguyễn Đôn (Trắc nghiệm + Tự luận)');
-  const [description, setDescription] = useState('Đề kiểm tra định kỳ Trường THCS Nguyễn Đôn kết hợp trắc nghiệm khách quan và tự luận có barem điểm.');
-  const [subject, setSubject] = useState('Toán học');
-  const [grade, setGrade] = useState('Lớp 9');
-  const [targetClass, setTargetClass] = useState('9A1');
-  const [restrictToGrade, setRestrictToGrade] = useState<boolean>(true);
-  const [allowedGrades, setAllowedGrades] = useState<string[]>(['Lớp 9']);
-  const [durationMinutes, setDurationMinutes] = useState(45);
+  const [title, setTitle] = useState(
+    editingExam?.title || 'Đề kiểm tra Giữa kì - Trường THCS Nguyễn Đôn (Trắc nghiệm + Tự luận)'
+  );
+  const [description, setDescription] = useState(
+    editingExam
+      ? (editingExam.description || '')
+      : 'Đề kiểm tra định kỳ Trường THCS Nguyễn Đôn kết hợp trắc nghiệm khách quan và tự luận có barem điểm.'
+  );
+  const [subject, setSubject] = useState(editingExam?.subject || 'Toán học');
+  const [grade, setGrade] = useState(editingExam?.grade || 'Lớp 9');
+  const [targetClass, setTargetClass] = useState(
+    editingExam ? (editingExam.targetClass || '') : '9A1'
+  );
+  const [restrictToGrade, setRestrictToGrade] = useState<boolean>(
+    editingExam ? Boolean(editingExam.restrictToGrade) : true
+  );
+  const [allowedGrades, setAllowedGrades] = useState<string[]>(
+    editingExam?.allowedGrades?.length ? editingExam.allowedGrades : [editingExam?.grade || 'Lớp 9']
+  );
+  const [durationMinutes, setDurationMinutes] = useState(editingExam?.durationMinutes || 45);
   const [accessCode, setAccessCode] = useState(
-    () => 'AI' + Math.floor(1000 + Math.random() * 9000)
+    () => editingExam?.accessCode || ('AI' + Math.floor(1000 + Math.random() * 9000))
   );
 
   // Section Point Allocation State
-  const [multipleChoicePoints, setMultipleChoicePoints] = useState<number>(7.0);
-  const [essayPoints, setEssayPoints] = useState<number>(3.0);
+  const [multipleChoicePoints, setMultipleChoicePoints] = useState<number>(
+    editingExam?.multipleChoicePoints ?? 7.0
+  );
+  const [essayPoints, setEssayPoints] = useState<number>(
+    editingExam?.essayPoints ?? 3.0
+  );
   const [filterType, setFilterType] = useState<'all' | 'multiple_choice' | 'essay'>('all');
   const [distributionMsg, setDistributionMsg] = useState<string | null>(null);
+  const [saveErrorMsg, setSaveErrorMsg] = useState<string | null>(null);
 
   // File Upload State
   const [isExtractingFile, setIsExtractingFile] = useState(false);
@@ -83,7 +125,7 @@ export const ExamCreator: React.FC<ExamCreatorProps> = ({
   const [isDragging, setIsDragging] = useState(false);
 
   // Raw Text State
-  const [rawText, setRawText] = useState(SAMPLE_RAW_EXAM_MIXED);
+  const [rawText, setRawText] = useState(editingExam ? '' : SAMPLE_RAW_EXAM_MIXED);
   const [parseErrors, setParseErrors] = useState<string[]>([]);
   const [isAutoSolving, setIsAutoSolving] = useState(false);
 
@@ -93,8 +135,14 @@ export const ExamCreator: React.FC<ExamCreatorProps> = ({
   const [aiEssayCount, setAiEssayCount] = useState(2);
   const [isGeneratingAI, setIsGeneratingAI] = useState(false);
 
-  // Initial Questions parsed from sample
+  // Initial Questions (either cloned from editingExam or parsed from sample)
   const [questions, setQuestions] = useState<Question[]>(() => {
+    if (editingExam) {
+      return (editingExam.questions || []).map((q) => ({
+        ...q,
+        options: q.options ? q.options.map((opt) => ({ ...opt })) : []
+      }));
+    }
     const { questions: parsed, multipleChoicePoints: mcPts, essayPoints: esPts } = parseRawExamText(SAMPLE_RAW_EXAM_MIXED);
     if (mcPts) setMultipleChoicePoints(mcPts);
     if (esPts) setEssayPoints(esPts);
@@ -103,20 +151,42 @@ export const ExamCreator: React.FC<ExamCreatorProps> = ({
 
   // Settings
   const [settings, setSettings] = useState<ExamSettings>({
-    shuffleQuestions: false,
-    shuffleOptions: true,
-    showResultImmediately: true,
-    showAnswers: true,
-    requireMinScoreForReview: false,
-    minScoreToShowResult: 5.0,
-    requireFullName: true,
-    requireClass: true,
-    requireStudentId: false,
-    antiCheatProctoring: true,
-    maxTabSwitchWarnings: 3,
-    allowedAttempts: 1,
-    password: ''
+    ...DEFAULT_EXAM_SETTINGS,
+    ...(editingExam?.settings || {})
   });
+
+  // Sync form state whenever switching which exam is being edited (or returning to create mode)
+  useEffect(() => {
+    if (editingExam) {
+      setMethod('manual');
+      setTitle(editingExam.title || '');
+      setDescription(editingExam.description || '');
+      setSubject(editingExam.subject || 'Toán học');
+      setGrade(editingExam.grade || 'Lớp 9');
+      setTargetClass(editingExam.targetClass || '');
+      setRestrictToGrade(Boolean(editingExam.restrictToGrade));
+      setAllowedGrades(
+        editingExam.allowedGrades?.length ? editingExam.allowedGrades : [editingExam.grade || 'Lớp 9']
+      );
+      setDurationMinutes(editingExam.durationMinutes || 45);
+      setAccessCode(editingExam.accessCode || '');
+      setMultipleChoicePoints(editingExam.multipleChoicePoints ?? 7.0);
+      setEssayPoints(editingExam.essayPoints ?? 3.0);
+      setQuestions(
+        (editingExam.questions || []).map((q) => ({
+          ...q,
+          options: q.options ? q.options.map((opt) => ({ ...opt })) : []
+        }))
+      );
+      setSettings({
+        ...DEFAULT_EXAM_SETTINGS,
+        ...(editingExam.settings || {})
+      });
+      setRawText('');
+      setSaveErrorMsg(null);
+      setSavedExam(null);
+    }
+  }, [editingExam?.id]);
 
   // Modal share & sample guide
   const [savedExam, setSavedExam] = useState<Exam | null>(null);
@@ -573,38 +643,45 @@ export const ExamCreator: React.FC<ExamCreatorProps> = ({
     }, 600);
   };
 
-  // Save Exam
+  // Save Exam (Create new or Update existing deployed exam)
   const handleSave = async () => {
     if (questions.length === 0) {
-      alert('Vui lòng thêm ít nhất 1 câu hỏi vào đề thi!');
+      setSaveErrorMsg('Vui lòng thêm ít nhất 1 câu hỏi vào đề thi trước khi lưu!');
       return;
     }
 
+    const cleanCode = accessCode.trim().toUpperCase();
+    if (!cleanCode) {
+      setSaveErrorMsg('Vui lòng nhập Mã phòng thi hợp lệ!');
+      return;
+    }
+
+    setSaveErrorMsg(null);
     setIsCloudDeploying(true);
-    const newExam: Exam = {
-      id: `exam_${Date.now()}`,
+    const examPayload: Exam = {
+      id: editingExam ? editingExam.id : `exam_${Date.now()}`,
       title: title.trim() || 'Đề kiểm tra trắc nghiệm & tự luận',
       description: description.trim(),
       subject,
       grade,
       allowedGrades: restrictToGrade ? (allowedGrades.length > 0 ? allowedGrades : [grade]) : ['all'],
       restrictToGrade,
-      targetClass,
+      targetClass: targetClass.trim(),
       durationMinutes: Number(durationMinutes) || 45,
       totalPoints,
       multipleChoicePoints,
       essayPoints,
-      questions,
+      questions: questions.map((q, idx) => ({ ...q, order: idx + 1 })),
       settings,
-      createdAt: new Date().toISOString(),
-      teacherName: 'Giáo viên bộ môn',
-      accessCode: accessCode.trim().toUpperCase() || 'AI' + Math.floor(100 + Math.random() * 900),
+      createdAt: editingExam ? editingExam.createdAt : new Date().toISOString(),
+      teacherName: editingExam?.teacherName || teacherName || 'Giáo viên bộ môn',
+      accessCode: cleanCode,
       status: 'published'
     };
 
     try {
-      await onSaveExam(newExam);
-      setSavedExam(newExam);
+      await onSaveExam(examPayload);
+      setSavedExam(examPayload);
     } finally {
       setIsCloudDeploying(false);
     }
@@ -634,56 +711,85 @@ export const ExamCreator: React.FC<ExamCreatorProps> = ({
       {/* Title & Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-5">
         <div>
-          <div className="inline-flex items-center gap-1.5 text-blue-600 font-bold text-xs uppercase tracking-wider mb-1">
-            <Sparkles className="w-4 h-4" />
-            Trình Soạn Đề Thời Đại AI
+          <div className={`inline-flex items-center gap-1.5 font-bold text-xs uppercase tracking-wider mb-1 ${
+            isEditMode ? 'text-amber-600' : 'text-blue-600'
+          }`}>
+            {isEditMode ? <Edit3 className="w-4 h-4" /> : <Sparkles className="w-4 h-4" />}
+            {isEditMode ? 'Chế Độ Chỉnh Sửa Đề Đã Deploy' : 'Trình Soạn Đề Thời Đại AI'}
           </div>
           <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
-            Tạo Đề Thi Trắc Nghiệm & Tự Luận
+            {isEditMode ? 'Chỉnh Sửa Đề Thi Trên Hệ Thống' : 'Tạo Đề Thi Trắc Nghiệm & Tự Luận'}
           </h1>
           <p className="text-slate-500 text-sm mt-1">
-            Tự upload đề thi, nhập đáp án mẫu và chủ động phân bổ điểm số riêng cho từng phần
+            {isEditMode
+              ? 'Chỉnh sửa câu hỏi, đáp án, thang điểm và cài đặt phòng thi. Lưu xong sẽ cập nhật ngay trên Firebase Firestore.'
+              : 'Tự upload đề thi, nhập đáp án mẫu và chủ động phân bổ điểm số riêng cho từng phần'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => setIsSampleGuideOpen(true)}
-            className="px-3.5 py-2.5 rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
-          >
-            <BookOpen className="w-4 h-4" />
-            <span>Xem Đề Mẫu & Tải Word</span>
-          </button>
+          {!isEditMode && (
+            <button
+              type="button"
+              onClick={() => setIsSampleGuideOpen(true)}
+              className="px-3.5 py-2.5 rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <BookOpen className="w-4 h-4" />
+              <span>Xem Đề Mẫu & Tải Word</span>
+            </button>
+          )}
           {onCancel && (
             <button
               type="button"
               onClick={onCancel}
               className="px-4 py-2.5 rounded-xl border border-slate-300 text-slate-700 text-xs font-bold hover:bg-slate-100 transition-colors cursor-pointer"
             >
-              Hủy bỏ
+              {isEditMode ? 'Quay lại quản lý' : 'Hủy bỏ'}
             </button>
           )}
           <button
             type="button"
             onClick={handleSave}
             disabled={isCloudDeploying}
-            className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white text-xs font-bold shadow-md shadow-blue-500/20 flex items-center gap-2 transition-all cursor-pointer"
+            className={`px-5 py-2.5 rounded-xl text-white text-xs font-bold shadow-md flex items-center gap-2 transition-all cursor-pointer ${
+              isEditMode
+                ? 'bg-amber-600 hover:bg-amber-700 disabled:bg-amber-400 shadow-amber-500/20'
+                : 'bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 shadow-blue-500/20'
+            }`}
           >
             {isCloudDeploying ? (
               <>
                 <RefreshCw className="w-4 h-4 animate-spin" />
-                <span>Đang Deploy Lên Firebase...</span>
+                <span>{isEditMode ? 'Đang Cập Nhật Lên Firebase...' : 'Đang Deploy Lên Firebase...'}</span>
               </>
             ) : (
               <>
                 <Save className="w-4 h-4" />
-                <span>Lưu & Tự Động Deploy Lên Firebase</span>
+                <span>{isEditMode ? 'Lưu Thay Đổi & Cập Nhật Hệ Thống' : 'Lưu & Tự Động Deploy Lên Firebase'}</span>
               </>
             )}
           </button>
         </div>
       </div>
+
+      {/* Edit Mode Info Banner / Validation Error */}
+      {isEditMode && editingExam && (
+        <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-amber-950">
+          <div className="flex items-center gap-2 font-semibold">
+            <Edit3 className="w-4 h-4 text-amber-600 shrink-0" />
+            <span>
+              Đang chỉnh sửa đề <strong className="font-bold">"{editingExam.title}"</strong> (Mã phòng: <code className="font-mono font-bold text-blue-700">{editingExam.accessCode}</code>) — giữ nguyên mã phòng để đường link đã gửi học sinh tiếp tục hoạt động.
+            </span>
+          </div>
+        </div>
+      )}
+
+      {saveErrorMsg && (
+        <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>{saveErrorMsg}</span>
+        </div>
+      )}
 
       {/* 1. BASIC INFORMATION & EXAM SETTINGS */}
       <section className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-6">
@@ -755,6 +861,19 @@ export const ExamCreator: React.FC<ExamCreatorProps> = ({
             </select>
           </div>
 
+          <div className="md:col-span-2">
+            <label className="block text-xs font-bold text-slate-700 mb-1">
+              Mô tả đề thi
+            </label>
+            <input
+              type="text"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="Mô tả ngắn gọn nội dung hoặc ghi chú cho học sinh..."
+              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 font-medium text-slate-700"
+            />
+          </div>
+
           <div>
             <label className="block text-xs font-bold text-slate-700 mb-1">
               Lớp áp dụng (Mặc định)
@@ -765,6 +884,19 @@ export const ExamCreator: React.FC<ExamCreatorProps> = ({
               onChange={(e) => setTargetClass(e.target.value)}
               placeholder="VD: 9A1, 9A2"
               className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 font-medium"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1">
+              Mã phòng thi (Access Code) *
+            </label>
+            <input
+              type="text"
+              value={accessCode}
+              onChange={(e) => setAccessCode(e.target.value.toUpperCase().replace(/\s+/g, ''))}
+              placeholder="VD: AI2026"
+              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono font-bold text-blue-700 uppercase"
             />
           </div>
 
@@ -2203,6 +2335,46 @@ export const ExamCreator: React.FC<ExamCreatorProps> = ({
           </div>
         )}
       </section>
+
+      {/* BOTTOM ACTION BAR FOR CONVENIENT SAVING AFTER EDITING QUESTIONS */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs flex flex-col sm:flex-row items-center justify-between gap-3">
+        <div className="text-xs text-slate-600">
+          Tổng cộng <strong className="text-slate-900">{questions.length} câu hỏi</strong> ({mcQuestions.length} trắc nghiệm · {essayQuestions.length} tự luận) · Tổng điểm <strong className="text-blue-700">{totalPoints}đ</strong>
+        </div>
+        <div className="flex items-center gap-2.5 w-full sm:w-auto justify-end">
+          {onCancel && (
+            <button
+              type="button"
+              onClick={onCancel}
+              className="px-4 py-2.5 rounded-xl border border-slate-300 text-slate-700 text-xs font-bold hover:bg-slate-100 transition-colors cursor-pointer"
+            >
+              {isEditMode ? 'Quay lại quản lý' : 'Hủy bỏ'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleSave}
+            disabled={isCloudDeploying}
+            className={`px-5 py-2.5 rounded-xl text-white text-xs font-bold shadow-md flex items-center gap-2 transition-all cursor-pointer ${
+              isEditMode
+                ? 'bg-amber-600 hover:bg-amber-700 disabled:bg-amber-400 shadow-amber-500/20'
+                : 'bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 shadow-blue-500/20'
+            }`}
+          >
+            {isCloudDeploying ? (
+              <>
+                <RefreshCw className="w-4 h-4 animate-spin" />
+                <span>{isEditMode ? 'Đang Cập Nhật Lên Firebase...' : 'Đang Deploy Lên Firebase...'}</span>
+              </>
+            ) : (
+              <>
+                <Save className="w-4 h-4" />
+                <span>{isEditMode ? 'Lưu Thay Đổi & Cập Nhật Hệ Thống' : 'Lưu & Tự Động Deploy Lên Firebase'}</span>
+              </>
+            )}
+          </button>
+        </div>
+      </div>
 
       {/* MODAL: SUCCESSFUL PUBLISH & SHARE */}
       {savedExam && (

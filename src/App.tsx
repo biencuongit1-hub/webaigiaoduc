@@ -39,6 +39,7 @@ export default function App() {
   const [exams, setExams] = useState<Exam[]>([]);
   const [submissions, setSubmissions] = useState<ExamSubmission[]>([]);
   const [activeExamForStudent, setActiveExamForStudent] = useState<Exam | null>(null);
+  const [editingExam, setEditingExam] = useState<Exam | null>(null);
   const [isCloudSynced, setIsCloudSynced] = useState(false);
   const [isAccountModalOpen, setIsAccountModalOpen] = useState(false);
   const [accountModalTab, setAccountModalTab] = useState<'register' | 'login' | 'forgot_password' | 'profile' | 'edit_profile'>('profile');
@@ -243,6 +244,9 @@ export default function App() {
       setCurrentTab('student_portal');
       return;
     }
+    if (tab === 'create_exam') {
+      setEditingExam(null);
+    }
     setCurrentTab(tab);
     if (tab !== 'student_room') {
       setActiveExamForStudent(null);
@@ -335,13 +339,27 @@ export default function App() {
     }
   };
 
-  // Handler: Save newly created exam (Auto-sync to Cloud & Vercel)
-  const handleSaveExam = async (newExam: Exam) => {
-    await StorageService.saveExam(newExam);
+  // Handler: Open an existing deployed exam in ExamCreator for editing
+  const handleEditExam = (exam: Exam) => {
+    setEditingExam(exam);
+    setCurrentTab('create_exam');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  // Handler: Save newly created or edited exam (Auto-sync to Firestore)
+  const handleSaveExam = async (savedExam: Exam) => {
+    const wasEditing = Boolean(editingExam);
+    await StorageService.saveExam(savedExam);
     const updated = StorageService.getExams();
     setExams(updated);
-    // Switch to management page
+    setEditingExam(null);
     setCurrentTab('manage_exams');
+    setSyncStatusMsg(
+      wasEditing
+        ? `Đã cập nhật đề thi "${savedExam.title}" lên hệ thống Firebase thành công!`
+        : `Đã tạo và deploy đề thi "${savedExam.title}" lên Firebase thành công!`
+    );
+    setTimeout(() => setSyncStatusMsg(''), 4500);
   };
 
   // Handler: Delete exam
@@ -529,7 +547,10 @@ export default function App() {
 
                 <button
                   type="button"
-                  onClick={() => setCurrentTab('create_exam')}
+                  onClick={() => {
+                    setEditingExam(null);
+                    setCurrentTab('create_exam');
+                  }}
                   className="px-3.5 py-1.5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white font-bold shadow-xs flex items-center gap-1.5 transition-all text-xs cursor-pointer"
                 >
                   <span>+ Úp đề Word/PDF</span>
@@ -559,18 +580,29 @@ export default function App() {
             <HomeOverview
               exams={exams}
               currentUser={currentUser}
-              onNavigateTab={setCurrentTab}
+              onNavigateTab={(tab) => {
+                if (tab === 'create_exam') setEditingExam(null);
+                setCurrentTab(tab);
+              }}
               onJoinExamCode={handleJoinExamByCode}
               onSelectExam={handleSelectExamForStudent}
               onDeleteExam={handleDeleteExam}
+              onEditExam={handleEditExam}
             />
           )}
 
-          {/* VIEW: EXAM CREATOR - ONLY FOR TEACHER */}
+          {/* VIEW: EXAM CREATOR / EDITOR - ONLY FOR TEACHER */}
           {currentUser.role === 'teacher' && userRole === 'teacher' && currentTab === 'create_exam' && (
             <ExamCreator
+              key={editingExam ? `edit_${editingExam.id}` : 'create_new'}
+              editingExam={editingExam}
+              teacherName={currentUser.fullName}
               onSaveExam={handleSaveExam}
-              onCancel={() => setCurrentTab('home')}
+              onCancel={() => {
+                const wasEditing = Boolean(editingExam);
+                setEditingExam(null);
+                setCurrentTab(wasEditing ? 'manage_exams' : 'home');
+              }}
             />
           )}
 
@@ -581,11 +613,15 @@ export default function App() {
               submissions={submissions}
               onDeleteExam={handleDeleteExam}
               onDeleteAllExams={handleDeleteAllExams}
+              onEditExam={handleEditExam}
               onTakeExam={(id) => {
                 handleSelectExamForStudent(id);
               }}
               onUpdateSubmission={handleFinishSubmission}
-              onCreateNew={() => setCurrentTab('create_exam')}
+              onCreateNew={() => {
+                setEditingExam(null);
+                setCurrentTab('create_exam');
+              }}
             />
           )}
 

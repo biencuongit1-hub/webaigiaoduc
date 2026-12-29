@@ -22,7 +22,8 @@ import {
   Lock,
   Trash2,
   AlertTriangle,
-  Plus
+  Plus,
+  Edit3
 } from 'lucide-react';
 import { Exam, UserProfile } from '../types';
 
@@ -36,6 +37,7 @@ export interface HomeOverviewProps {
   onOpenExamByCode?: () => void;
   onJoinExamCode?: (code: string) => void;
   onDeleteExam?: (id: string) => void;
+  onEditExam?: (exam: Exam) => void;
 }
 
 export const HomeOverview: React.FC<HomeOverviewProps> = ({
@@ -47,7 +49,8 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
   onSelectExam,
   onOpenExamByCode,
   onJoinExamCode,
-  onDeleteExam
+  onDeleteExam,
+  onEditExam
 }) => {
   const [showCodeInputModal, setShowCodeInputModal] = useState(false);
   const [typedCode, setTypedCode] = useState('');
@@ -474,6 +477,17 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
                   </span>
 
                   <div className="flex items-center gap-2">
+                    {currentUser?.role === 'teacher' && onEditExam && (
+                      <button
+                        type="button"
+                        onClick={() => onEditExam(exam)}
+                        className="px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 hover:bg-amber-100 font-bold text-xs flex items-center gap-1 transition-colors cursor-pointer"
+                        title="Chỉnh sửa đề thi"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                        <span>Sửa</span>
+                      </button>
+                    )}
                     {currentUser?.role === 'teacher' && onDeleteExam && (
                       <button
                         type="button"
@@ -487,7 +501,7 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
                     )}
                     <button
                       onClick={() => handleOpenExamId(exam.id)}
-                      className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-xs transition-colors flex items-center gap-1.5 shrink-0"
+                      className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-xs transition-colors flex items-center gap-1.5 shrink-0 cursor-pointer"
                     >
                       <GraduationCap className="w-3.5 h-3.5" />
                       Vào làm bài
