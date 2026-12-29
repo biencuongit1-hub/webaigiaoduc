@@ -26,11 +26,13 @@ import { checkCredentialExistsInFirestore } from '../services/firebase';
 export interface AuthScreenProps {
   onLoginSuccess: (user: UserProfile) => void;
   initialMode?: 'login' | 'register' | 'forgot_password';
+  onBackToGuestPortal?: () => void;
 }
 
 export const AuthScreen: React.FC<AuthScreenProps> = ({
   onLoginSuccess,
-  initialMode = 'login'
+  initialMode = 'login',
+  onBackToGuestPortal
 }) => {
   const [mode, setMode] = useState<'login' | 'register' | 'forgot_password' | 'lab_quick'>(initialMode);
   const [role, setRole] = useState<UserRole>('student');
@@ -327,20 +329,29 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           </div>
         </div>
 
-        {/* Status Badge: Chưa đăng nhập */}
-        <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 border border-white/20 text-xs font-semibold backdrop-blur-md">
-          <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
-          <span className="text-amber-300">Yêu cầu đăng nhập</span>
-        </div>
+        {/* Back to no-account Student Exam Portal */}
+        {onBackToGuestPortal ? (
+          <button
+            type="button"
+            onClick={onBackToGuestPortal}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-semibold transition-colors cursor-pointer"
+          >
+            <GraduationCap className="w-4 h-4" />
+            <span>Học sinh vào thi không cần tài khoản</span>
+          </button>
+        ) : (
+          <span className="text-xs font-medium text-blue-200">
+            Đăng nhập Giáo viên & Quản trị
+          </span>
+        )}
       </div>
 
       {/* Main Center Card */}
       <div className="max-w-xl w-full mx-auto my-6 bg-white text-slate-900 rounded-3xl shadow-2xl border border-slate-200 overflow-hidden">
         {/* Card Header */}
         <div className="bg-gradient-to-r from-blue-700 via-indigo-700 to-blue-800 text-white p-6 sm:p-8">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/15 text-blue-100 text-xs font-bold mb-3 backdrop-blur-xs">
-            <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-            <span>Chỉ khi đăng nhập mới thấy và sử dụng các chức năng</span>
+          <div className="text-xs font-semibold text-blue-200 mb-2">
+            Khu vực tài khoản Giáo viên & Quản lý bảng điểm
           </div>
 
           <h2 className="text-2xl font-black tracking-tight">

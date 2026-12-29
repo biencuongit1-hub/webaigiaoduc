@@ -35,6 +35,8 @@ import { StorageService } from '../services/storage';
 interface StudentExamRoomProps {
   exam: Exam;
   currentUser?: UserProfile;
+  autoStart?: boolean;
+  isGuestSession?: boolean;
   onFinishSubmission: (submission: ExamSubmission) => void;
   onExitRoom: () => void;
 }
@@ -42,6 +44,8 @@ interface StudentExamRoomProps {
 export const StudentExamRoom: React.FC<StudentExamRoomProps> = ({
   exam,
   currentUser,
+  autoStart = false,
+  isGuestSession = false,
   onFinishSubmission,
   onExitRoom
 }) => {
@@ -50,7 +54,7 @@ export const StudentExamRoom: React.FC<StudentExamRoomProps> = ({
 
   // Student Info
   const [studentName, setStudentName] = useState(currentUser?.fullName || '');
-  const [studentClass, setStudentClass] = useState(currentUser?.className || exam.targetClass || '');
+  const [studentClass, setStudentClass] = useState(currentUser?.className || '');
   const [studentId, setStudentId] = useState(currentUser?.studentId || '');
   const [labPeriod, setLabPeriod] = useState(currentUser?.labPeriod || 'Tiết 1');
   const [computerNumber, setComputerNumber] = useState(currentUser?.computerNumber || '');
@@ -94,30 +98,10 @@ export const StudentExamRoom: React.FC<StudentExamRoomProps> = ({
   const essayQuestions = useMemo(() => activeQuestions.filter(q => q.type === 'essay'), [activeQuestions]);
   const hasEssay = essayQuestions.length > 0;
 
-  // Prepare questions on lobby start
-  const handleStartExam = () => {
-    // Validate inputs
-    if (exam.settings.requireFullName && !studentName.trim()) {
-      setAuthError('Vui lòng nhập Họ và tên của bạn.');
-      return;
-    }
-    if (exam.settings.requireClass && !studentClass.trim()) {
-      setAuthError('Vui lòng nhập Lớp học của bạn.');
-      return;
-    }
-    if (exam.settings.requireStudentId && !studentId.trim()) {
-      setAuthError('Vui lòng nhập Số báo danh / Mã học sinh.');
-      return;
-    }
-    if (exam.settings.password && inputPassword !== exam.settings.password) {
-      setAuthError('Mật khẩu bài thi không chính xác.');
-      return;
-    }
-
+  const startTestingSession = () => {
     // Prepare questions
     let prepared = [...exam.questions];
     if (exam.settings.shuffleQuestions) {
-      // Shuffle only if not separated by rigid sections
       prepared.sort(() => Math.random() - 0.5);
     }
     if (exam.settings.shuffleOptions) {
@@ -137,6 +121,37 @@ export const StudentExamRoom: React.FC<StudentExamRoomProps> = ({
     setFlaggedQuestions({});
     setAuthError('');
     setStep('testing');
+  };
+
+  // Auto-start directly into testing when student already verified Name & Class on PublicExamJoinScreen
+  useEffect(() => {
+    if (autoStart && currentUser?.fullName?.trim() && currentUser?.className?.trim()) {
+      startTestingSession();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [exam.id, autoStart]);
+
+  // Prepare questions on lobby start
+  const handleStartExam = () => {
+    // Strictly require Full Name and Class
+    if (!studentName.trim()) {
+      setAuthError('Vui lòng nhập đầy đủ Họ và tên của em.');
+      return;
+    }
+    if (!studentClass.trim()) {
+      setAuthError('Vui lòng nhập Lớp học của em (VD: 8A1, 9A2).');
+      return;
+    }
+    if (!isGuestSession && exam.settings.requireStudentId && !studentId.trim()) {
+      setAuthError('Vui lòng nhập Số báo danh / Mã học sinh.');
+      return;
+    }
+    if (exam.settings.password && inputPassword !== exam.settings.password) {
+      setAuthError('Mật khẩu bài thi không chính xác.');
+      return;
+    }
+
+    startTestingSession();
   };
 
   // Timer effect
@@ -1026,29 +1041,33 @@ export const StudentExamRoom: React.FC<StudentExamRoomProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  StorageService.logout();
+                  if (!isGuestSession) {
+                    StorageService.logout();
+                  }
                   onExitRoom();
                 }}
-                className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 text-white font-bold text-xs hover:from-emerald-700 hover:to-teal-700 shadow-md transition-all flex items-center gap-1.5 cursor-pointer"
-                title="Xóa tài khoản hiện tại trên máy và trở về trang chủ sẵn sàng cho học sinh tiết sau"
+                className="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-sm transition-colors flex items-center gap-1.5 cursor-pointer"
+                title="Hoàn tất bài thi và làm mới màn hình cho học sinh tiếp theo"
               >
                 <RotateCcw className="w-4 h-4" />
-                <span>💻 Bàn giao máy cho học sinh / Tiết tiếp theo</span>
+                <span>Hoàn tất & Nhường máy cho học sinh tiếp theo</span>
               </button>
 
-              <button
-                type="button"
-                onClick={onExitRoom}
-                className="px-6 py-2.5 rounded-xl bg-slate-800 text-white font-bold text-xs hover:bg-slate-700 transition-colors flex items-center gap-1.5"
-              >
-                <Home className="w-4 h-4" />
-                <span>Quay về trang chủ</span>
-              </button>
+              {!isGuestSession && (
+                <button
+                  type="button"
+                  onClick={onExitRoom}
+                  className="px-6 py-2.5 rounded-xl bg-slate-800 text-white font-bold text-xs hover:bg-slate-700 transition-colors flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Home className="w-4 h-4" />
+                  <span>Quay về trang chủ</span>
+                </button>
+              )}
 
               <button
                 type="button"
                 onClick={() => setStep('lobby')}
-                className="px-6 py-2.5 rounded-xl border border-slate-300 text-slate-700 font-bold text-xs hover:bg-slate-100 transition-colors flex items-center gap-1.5"
+                className="px-6 py-2.5 rounded-xl border border-slate-300 text-slate-700 font-bold text-xs hover:bg-slate-100 transition-colors flex items-center gap-1.5 cursor-pointer"
               >
                 <RotateCcw className="w-4 h-4" />
                 <span>Làm lại bài thi</span>

@@ -31,13 +31,17 @@ import {
   Camera,
   ZoomIn,
   X,
-  Lock
+  Lock,
+  Download,
+  BookOpen
 } from 'lucide-react';
 import { Exam, Question, ExamSettings, QuestionType } from '../types';
 import { parseRawExamText, SAMPLE_RAW_EXAM_MIXED, EXAM_SAMPLE_PRESETS } from '../utils/parser';
 import { extractTextFromFile, extractTextFromFiles, ExtractedDocument } from '../utils/fileExtractor';
 import { generateExamShareUrl } from '../utils/shareUrl';
 import { autoSupplementAnswers, formatAnswersBlock } from '../utils/answerSupplement';
+import { downloadSampleDocx } from '../utils/sampleDocx';
+import { SampleExamGuideModal } from './SampleExamGuideModal';
 
 export interface ExamCreatorProps {
   onSaveExam: (exam: Exam) => void;
@@ -107,18 +111,19 @@ export const ExamCreator: React.FC<ExamCreatorProps> = ({
     minScoreToShowResult: 5.0,
     requireFullName: true,
     requireClass: true,
-    requireStudentId: true,
+    requireStudentId: false,
     antiCheatProctoring: true,
     maxTabSwitchWarnings: 3,
     allowedAttempts: 1,
     password: ''
   });
 
-  // Modal share
+  // Modal share & sample guide
   const [savedExam, setSavedExam] = useState<Exam | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
   const [isCloudDeploying, setIsCloudDeploying] = useState(false);
   const [zoomedImage, setZoomedImage] = useState<string | null>(null);
+  const [isSampleGuideOpen, setIsSampleGuideOpen] = useState(false);
 
   // Extracted Images from uploaded exam files (Auto-browsed from docx, pdf, images)
   const [extractedImageMap, setExtractedImageMap] = useState<Record<string, string>>({});
@@ -641,12 +646,20 @@ export const ExamCreator: React.FC<ExamCreatorProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setIsSampleGuideOpen(true)}
+            className="px-3.5 py-2.5 rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <BookOpen className="w-4 h-4" />
+            <span>Xem Đề Mẫu & Tải Word</span>
+          </button>
           {onCancel && (
             <button
               type="button"
               onClick={onCancel}
-              className="px-4 py-2.5 rounded-xl border border-slate-300 text-slate-700 text-xs font-bold hover:bg-slate-100 transition-colors"
+              className="px-4 py-2.5 rounded-xl border border-slate-300 text-slate-700 text-xs font-bold hover:bg-slate-100 transition-colors cursor-pointer"
             >
               Hủy bỏ
             </button>
@@ -1317,33 +1330,68 @@ export const ExamCreator: React.FC<ExamCreatorProps> = ({
                 </div>
               </div>
 
-              {/* Sample Presets row matching user's PDF templates */}
-              <div className="p-3 bg-slate-50 rounded-xl border border-slate-200/80 flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs text-slate-600 font-bold flex items-center gap-1.5">
+              {/* Standard Sample Exam Guide & One-Click Word Download Banner */}
+              <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                    <BookOpen className="w-4 h-4 text-blue-600 shrink-0" />
+                    <span>Cấu trúc Đề Mẫu Chuẩn để bóc tách tự động 100%</span>
+                  </div>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    <code className="font-mono font-semibold text-slate-800">I. Phần trắc nghiệm</code> → <code className="font-mono font-semibold text-slate-800">II. Phần tự luận</code> → <code className="font-mono font-semibold text-slate-800">-----------HẾT----------</code> → Đáp án <code className="font-mono font-semibold text-slate-800">1.D</code> & <code className="font-mono font-semibold text-slate-800">câu 37. câu trả lời</code>
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setIsSampleGuideOpen(true)}
+                    className="px-3 py-2 rounded-lg bg-white border border-slate-300 hover:border-blue-500 hover:text-blue-700 text-xs font-semibold text-slate-700 flex items-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <BookOpen className="w-3.5 h-3.5" />
+                    <span>Xem chi tiết Đề mẫu</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await downloadSampleDocx('mixed');
+                      setDistributionMsg('Đã tải file Word đề mẫu chuẩn (De_Mau_Chuan_TracNghiem_TuLuan.docx)! Thầy cô có thể mở bằng Word chỉnh sửa và tải lên lại.');
+                      setTimeout(() => setDistributionMsg(null), 4500);
+                    }}
+                    className="px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Tải Word mẫu (.docx)</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Sample Presets row */}
+              <div className="p-3 bg-slate-50/70 rounded-xl border border-slate-200/80 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs text-slate-600 font-semibold flex items-center gap-1.5">
                   <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-                  Mẫu đề thi thực tế chuẩn theo tệp PDF:
+                  Nạp nhanh bộ đề mẫu thực tế:
                 </span>
                 <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => handleLoadPreset('sample_toan_thpt')}
-                    className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-blue-400 hover:text-blue-600 text-[11px] font-bold text-slate-700 transition-colors shadow-2xs"
+                    onClick={() => handleLoadPreset('sample_tinhoc8_tinhson')}
+                    className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-blue-400 hover:text-blue-600 text-[11px] font-semibold text-slate-700 transition-colors cursor-pointer"
                   >
-                    📐 Đề Toán - THCS Nguyễn Đôn (Bảng Đ/A & Lời giải)
+                    Đề Tin học 8 (36 TN + 6 TL sau chữ HẾT)
                   </button>
                   <button
                     type="button"
                     onClick={() => handleLoadPreset('sample_daiso8_mixed')}
-                    className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-purple-400 hover:text-purple-600 text-[11px] font-bold text-slate-700 transition-colors shadow-2xs"
+                    className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-purple-400 hover:text-purple-600 text-[11px] font-semibold text-slate-700 transition-colors cursor-pointer"
                   >
-                    ✏️ Đề Đại số 8 (TN 2đ + TL 8đ Barem)
+                    Đề Đại số 8 (TN 2đ + TL 8đ)
                   </button>
                   <button
                     type="button"
-                    onClick={() => handleLoadPreset('sample_anh_thpt')}
-                    className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-emerald-400 hover:text-emerald-600 text-[11px] font-bold text-slate-700 transition-colors shadow-2xs"
+                    onClick={() => handleLoadPreset('sample_toan_thpt')}
+                    className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-emerald-400 hover:text-emerald-600 text-[11px] font-semibold text-slate-700 transition-colors cursor-pointer"
                   >
-                    🇬🇧 Đề Tiếng Anh THPT (50 câu + Đáp án)
+                    Đề Toán (Bảng Đ/A & Lời giải)
                   </button>
                 </div>
               </div>
@@ -2366,6 +2414,26 @@ export const ExamCreator: React.FC<ExamCreatorProps> = ({
           </div>
         </div>
       )}
+
+      {/* MODAL: SAMPLE EXAM FORMAT GUIDE & WORD DOWNLOAD */}
+      <SampleExamGuideModal
+        isOpen={isSampleGuideOpen}
+        onClose={() => setIsSampleGuideOpen(false)}
+        onInsertSample={(sampleText, meta) => {
+          setRawText(sampleText);
+          setSubject(meta.subject);
+          setGrade(meta.grade);
+          setMultipleChoicePoints(meta.mcPoints);
+          setEssayPoints(meta.essayPoints);
+          const { questions: parsed, errors } = parseRawExamText(sampleText);
+          setParseErrors(errors);
+          if (parsed.length > 0) {
+            setQuestions(parsed);
+            setDistributionMsg(`Đã nạp đề mẫu chuẩn và bóc tách thành công ${parsed.length} câu hỏi!`);
+            setTimeout(() => setDistributionMsg(null), 4000);
+          }
+        }}
+      />
     </div>
   );
 };

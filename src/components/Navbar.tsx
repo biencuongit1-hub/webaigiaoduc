@@ -33,6 +33,8 @@ export interface NavbarProps {
   onOpenAccountModal: (tab?: 'register' | 'login' | 'forgot_password' | 'profile' | 'edit_profile') => void;
   onLogout?: () => void;
   onOpenExamByCode?: () => void;
+  onOpenTeacherLogin?: () => void;
+  onOpenSampleGuide?: () => void;
   examsCount?: number;
 }
 
@@ -45,55 +47,75 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenAccountModal,
   onLogout,
   onOpenExamByCode,
+  onOpenTeacherLogin,
+  onOpenSampleGuide,
   examsCount = 0
 }) => {
   const isTeacher = currentUser?.role === 'teacher' && userRole === 'teacher';
   const isLoggedIn = currentUser !== null;
 
-  return (
-    <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200 shadow-xs">
-      {/* Top announcement bar */}
-      <div className="bg-gradient-to-r from-blue-700 via-indigo-700 to-blue-800 text-white text-xs py-1.5 px-4">
-        <div className="max-w-7xl mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <span className="bg-amber-400 text-slate-900 font-bold px-2 py-0.5 rounded text-[10px] tracking-wide uppercase">
-              Hệ Thống Giáo Dục 4.0
-            </span>
-            <span className="font-medium truncate">
-              {isLoggedIn ? (
-                isTeacher
-                  ? `Giáo viên: ${currentUser.fullName} (${currentUser.school})`
-                  : `Học sinh: ${currentUser.fullName} (${currentUser.grade} - ${currentUser.school})`
-              ) : (
-                'Chỉ khi đăng nhập mới thấy và sử dụng các chức năng theo người dùng'
-              )}
-            </span>
-          </div>
+  // Clean 3-zone top bar for unauthenticated visitors (Students can enter exams without accounts)
+  if (!isLoggedIn) {
+    return (
+      <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-8">
+          {/* Zone 1: Single-line Brand Wordmark */}
+          <button
+            id="nav-logo"
+            type="button"
+            onClick={() => onSelectTab('guest_portal')}
+            className="text-lg font-bold tracking-tight text-slate-900 hover:text-blue-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            style={{ fontFamily: "'Outfit', sans-serif" }}
+          >
+            Giáo viên thời đại AI
+          </button>
 
-          <div className="flex items-center gap-3 text-blue-100">
-            {/* Realtime Login status indicator */}
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold">
-              {isLoggedIn ? (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                  <span>Đã đăng nhập</span>
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/30">
-                  <span className="w-2 h-2 rounded-full bg-amber-400" />
-                  <span>Chưa đăng nhập</span>
-                </span>
-              )}
-            </div>
+          {/* Zone 2: Clean Single-Line Nav Links */}
+          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600">
+            <button
+              type="button"
+              onClick={() => onSelectTab('guest_portal')}
+              className={`hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                currentTab === 'guest_portal' ? 'text-blue-700 font-semibold' : ''
+              }`}
+            >
+              Cổng vào thi ({examsCount})
+            </button>
+            {onOpenSampleGuide && (
+              <button
+                type="button"
+                onClick={onOpenSampleGuide}
+                className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Đề mẫu (.docx)
+              </button>
+            )}
+          </nav>
 
-            <span className="hidden sm:flex items-center gap-1 text-[11px]">
-              <Cloud className="w-3.5 h-3.5 text-emerald-300" />
-              <span>Đồng bộ Cloud</span>
-            </span>
+          {/* Zone 3: Single Primary Action */}
+          <div className="flex items-center shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                if (onOpenTeacherLogin) {
+                  onOpenTeacherLogin();
+                } else {
+                  onOpenAccountModal('login');
+                }
+              }}
+              className="px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <LogIn className="w-3.5 h-3.5" />
+              <span>Đăng nhập Giáo viên</span>
+            </button>
           </div>
         </div>
-      </div>
+      </header>
+    );
+  }
 
+  return (
+    <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200 shadow-xs">
       {/* Main Navbar */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex items-center justify-between h-16">
@@ -112,21 +134,12 @@ export const Navbar: React.FC<NavbarProps> = ({
             </div>
             <div>
               <div className="flex items-center gap-1.5">
-                <span className="font-bold text-slate-900 text-base sm:text-lg tracking-tight group-hover:text-blue-600 transition-colors">
+                <span className="font-bold text-slate-900 text-base sm:text-lg tracking-tight group-hover:text-blue-600 transition-colors whitespace-nowrap">
                   {isTeacher ? 'Giáo viên thời đại AI' : 'Góc Học Sinh'}
-                </span>
-                <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${
-                  isTeacher 
-                    ? 'bg-amber-100 text-amber-800 border-amber-300' 
-                    : 'bg-emerald-100 text-emerald-800 border-emerald-300'
-                }`}>
-                  {isTeacher ? 'Giáo Viên' : (currentUser?.grade || 'Học Sinh')}
                 </span>
               </div>
               <p className="text-[11px] text-slate-500 hidden sm:block">
-                {currentUser 
-                  ? `${currentUser.school} • ${currentUser.className}`
-                  : 'Hệ thống khảo thí & học liệu số thông minh'}
+                {currentUser.school ? `${currentUser.school} · ${currentUser.className}` : currentUser.grade}
               </p>
             </div>
           </div>
@@ -304,15 +317,11 @@ export const Navbar: React.FC<NavbarProps> = ({
                     <Edit3 className="w-3.5 h-3.5" />
                   </button>
 
-                  {/* Logout button */}
+                  {/* Logout button - direct without blocking window.confirm */}
                   {onLogout && (
                     <button
                       type="button"
-                      onClick={() => {
-                        if (confirm('Bạn có chắc chắn muốn đăng xuất không?')) {
-                          onLogout();
-                        }
-                      }}
+                      onClick={onLogout}
                       title="Đăng xuất"
                       className="w-7 h-7 rounded-lg hover:bg-rose-100 text-slate-400 hover:text-rose-600 flex items-center justify-center transition-colors cursor-pointer"
                     >

@@ -11,16 +11,30 @@ import { FirebaseDeployGuide } from './components/FirebaseDeployGuide';
 import { UserAccountModal } from './components/UserAccountModal';
 import { AuthScreen } from './components/AuthScreen';
 import { PublicExamJoinScreen } from './components/PublicExamJoinScreen';
+import { GuestExamPortal } from './components/GuestExamPortal';
+import { SampleExamGuideModal } from './components/SampleExamGuideModal';
 import { GradingNotificationToast, GradingNotification } from './components/GradingNotificationToast';
 import { StorageService } from './services/storage';
 import { testConnection, subscribeToExams, subscribeToSubmissions, subscribeToUserProfiles } from './services/firebase';
 import { Exam, ExamSubmission, UserProfile, UserRole } from './types';
-import { Heart, Sparkles, CheckCircle2, Flame, RefreshCw, UserCheck, Cloud, LogIn, Lock, GraduationCap, BookOpen, Award } from 'lucide-react';
+import { Heart, CheckCircle2, Flame, RefreshCw, GraduationCap, Award } from 'lucide-react';
 
 export default function App() {
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(() => StorageService.getCurrentUser());
   const [userRole, setUserRole] = useState<UserRole>(() => currentUser?.role || 'teacher');
   const [currentTab, setCurrentTab] = useState<string>(() => userRole === 'student' ? 'student_portal' : 'home');
+
+  // Ephemeral guest student state (NO account required, NOT stored in localStorage)
+  const [guestStudent, setGuestStudent] = useState<UserProfile | null>(null);
+  const [guestView, setGuestView] = useState<'portal' | 'join' | 'testing' | 'auth'>('portal');
+  const [pendingExamCode, setPendingExamCode] = useState<string | null>(() => {
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('code');
+    return code ? code.trim().toUpperCase() : null;
+  });
+  const [guestCodeError, setGuestCodeError] = useState<string>('');
+  const [isInitialCloudLoading, setIsInitialCloudLoading] = useState<boolean>(true);
+  const [isSampleGuideOpen, setIsSampleGuideOpen] = useState<boolean>(false);
 
   const [exams, setExams] = useState<Exam[]>([]);
   const [submissions, setSubmissions] = useState<ExamSubmission[]>([]);
@@ -48,14 +62,19 @@ export default function App() {
     }
 
     // Test connection and sync with Firestore cloud database
-    testConnection().then(() => {
-      setIsCloudSynced(true);
-      StorageService.syncWithCloud().then(({ examCount, submissionCount, userCount }) => {
-        console.log(`[Firebase Cloud] Đã đồng bộ ${examCount} đề thi, ${submissionCount} bài làm và ${userCount} tài khoản từ Firestore.`);
-        setExams(StorageService.getExams());
-        setSubmissions(StorageService.getSubmissions());
-      }).catch(() => {});
-    }).catch(() => {});
+    testConnection()
+      .then(() => {
+        setIsCloudSynced(true);
+        return StorageService.syncWithCloud().then(({ examCount, submissionCount, userCount }) => {
+          console.log(`[Firebase Cloud] Đã đồng bộ ${examCount} đề thi, ${submissionCount} bài làm và ${userCount} tài khoản từ Firestore.`);
+          setExams(StorageService.getExams());
+          setSubmissions(StorageService.getSubmissions());
+        });
+      })
+      .catch(() => {})
+      .finally(() => {
+        setIsInitialCloudLoading(false);
+      });
 
     // Subscribe to Firestore real-time updates (Exams, Submissions, User profiles)
     let unsubExams: (() => void) | undefined;
@@ -66,6 +85,7 @@ export default function App() {
         if (cloudExams) {
           const deleted = StorageService.getDeletedExamIds();
           setExams(cloudExams.filter(e => !deleted.has(e.id)));
+          setIsInitialCloudLoading(false);
         }
       });
       unsubSubs = subscribeToSubmissions(undefined, (cloudSubs) => {
@@ -76,7 +96,6 @@ export default function App() {
       });
       unsubUsers = subscribeToUserProfiles((cloudUsers) => {
         if (cloudUsers && cloudUsers.length > 0 && currentUser) {
-          // Keep current user updated if changed in Firestore
           const match = cloudUsers.find(u => u.id === currentUser.id);
           if (match) {
             setCurrentUser(match);
@@ -87,18 +106,8 @@ export default function App() {
       // Fallback to local
     }
 
-    // Check URL params for direct exam join code (?code=XYZ)
-    const params = new URLSearchParams(window.location.search);
-    const codeParam = params.get('code');
-    if (codeParam && loadedUser) {
-      const match = loadedExams.find((e) => e.accessCode.toUpperCase() === codeParam.toUpperCase());
-      if (match) {
-        setActiveExamForStudent(match);
-        setCurrentTab('student_room');
-      }
-    }
-
     // Role param (?role=student or ?role=teacher)
+    const params = new URLSearchParams(window.location.search);
     const roleParam = params.get('role');
     if ((roleParam === 'student' || roleParam === 'teacher') && loadedUser) {
       setUserRole(roleParam);
@@ -111,6 +120,29 @@ export default function App() {
       if (unsubUsers) unsubUsers();
     };
   }, []);
+
+  // Automatically resolve shared exam link (?code=XYZ) for both guest and logged-in students
+  useEffect(() => {
+    if (!pendingExamCode) return;
+
+    const match = exams.find(
+      (e) => e.accessCode.toUpperCase() === pendingExamCode.toUpperCase()
+    );
+
+    if (match) {
+      setActiveExamForStudent(match);
+      setPendingExamCode(null);
+      setGuestCodeError('');
+      if (currentUser) {
+        setCurrentTab('student_room');
+      } else {
+        setGuestView('join');
+      }
+    } else if (!isInitialCloudLoading) {
+      setGuestCodeError(`Không tìm thấy đề thi với mã "${pendingExamCode}". Vui lòng kiểm tra lại mã phòng thi với giáo viên.`);
+      setPendingExamCode(null);
+    }
+  }, [pendingExamCode, exams, isInitialCloudLoading, currentUser]);
 
   // Listen for newly graded submissions in realtime
   useEffect(() => {
@@ -195,7 +227,15 @@ export default function App() {
 
   // Handler: Select Tab with RBAC enforcement
   const handleSelectTab = (tab: string) => {
-    if (currentUser?.role === 'student' && !STUDENT_ALLOWED_TABS.includes(tab)) {
+    if (!currentUser) {
+      if (tab === 'guest_portal') {
+        setActiveExamForStudent(null);
+        setGuestStudent(null);
+        setGuestView('portal');
+      }
+      return;
+    }
+    if (currentUser.role === 'student' && !STUDENT_ALLOWED_TABS.includes(tab)) {
       setCurrentTab('student_portal');
       return;
     }
@@ -208,6 +248,7 @@ export default function App() {
   // Handler: User changes profile via modal or login
   const handleUserChange = (newUser: UserProfile) => {
     setCurrentUser(newUser);
+    setGuestStudent(null);
     setUserRole(newUser.role);
     if (newUser.role === 'student') {
       setCurrentTab('student_portal');
@@ -220,10 +261,55 @@ export default function App() {
   const handleLogout = () => {
     StorageService.logout();
     setCurrentUser(null);
+    setGuestStudent(null);
     setActiveExamForStudent(null);
+    setGuestView('portal');
   };
 
-  // Handler: Student joins exam by access code
+  // Helper: Clean ?code= param from browser URL when returning to portal
+  const clearUrlCodeParam = () => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('code')) {
+      url.searchParams.delete('code');
+      window.history.replaceState({}, '', url.pathname + url.search);
+    }
+  };
+
+  // Handler: Guest student selects exam from portal
+  const handleGuestSelectExam = (exam: Exam) => {
+    setActiveExamForStudent(exam);
+    setGuestCodeError('');
+    setGuestView('join');
+  };
+
+  // Handler: Guest student joins by code (returns inline error string or null on success)
+  const handleGuestJoinByCode = (code: string): string | null => {
+    const cleanCode = code.trim().toUpperCase();
+    const found = exams.find((e) => e.accessCode.toUpperCase() === cleanCode);
+    if (found) {
+      setActiveExamForStudent(found);
+      setGuestCodeError('');
+      setGuestView('join');
+      return null;
+    }
+    return `Không tìm thấy đề thi với mã "${cleanCode}". Vui lòng kiểm tra lại mã phòng thi với giáo viên.`;
+  };
+
+  // Handler: Guest student completes Name + Class check-in and enters active exam
+  const handleGuestEnterExamRoom = (studentProfile: UserProfile) => {
+    setGuestStudent(studentProfile);
+    setGuestView('testing');
+  };
+
+  // Handler: Guest student exits after submission (clean computer lab handover)
+  const handleGuestExitRoom = () => {
+    setGuestStudent(null);
+    setActiveExamForStudent(null);
+    setGuestView('portal');
+    clearUrlCodeParam();
+  };
+
+  // Handler: Logged-in user joins exam by access code
   const handleJoinExamByCode = (code: string) => {
     const cleanCode = code.trim().toUpperCase();
     const found = exams.find((e) => e.accessCode.toUpperCase() === cleanCode);
@@ -231,7 +317,8 @@ export default function App() {
       setActiveExamForStudent(found);
       setCurrentTab('student_room');
     } else {
-      alert(`Không tìm thấy đề thi với mã "${code}". Vui lòng kiểm tra lại hoặc thử mã mẫu: TOAN9GK2`);
+      setSyncStatusMsg(`Không tìm thấy đề thi với mã "${cleanCode}".`);
+      setTimeout(() => setSyncStatusMsg(''), 4000);
     }
   };
 
@@ -273,32 +360,72 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50/70 text-slate-800 selection:bg-blue-600 selection:text-white">
-      {/* Top Main Navigation */}
-      <Navbar
-        currentTab={currentTab}
-        onSelectTab={handleSelectTab}
-        userRole={userRole}
-        setUserRole={handleRoleChange}
-        currentUser={currentUser}
-        onOpenAccountModal={handleOpenAccountModal}
-        onLogout={handleLogout}
-        onOpenExamByCode={() => {
-          const code = prompt('Nhập mã đề thi (VD: TOAN9GK2 hoặc SUDIA8):');
-          if (code) handleJoinExamByCode(code);
-        }}
-        examsCount={exams.length}
-      />
+      {/* Top Main Navigation (hidden only on full-bleed teacher login screen) */}
+      {!(!currentUser && guestView === 'auth') && (
+        <Navbar
+          currentTab={currentUser ? currentTab : 'guest_portal'}
+          onSelectTab={handleSelectTab}
+          userRole={userRole}
+          setUserRole={handleRoleChange}
+          currentUser={currentUser}
+          onOpenAccountModal={handleOpenAccountModal}
+          onLogout={handleLogout}
+          onOpenTeacherLogin={() => setGuestView('auth')}
+          onOpenSampleGuide={() => setIsSampleGuideOpen(true)}
+          examsCount={exams.length}
+        />
+      )}
 
       {/* ======================================================== */}
-      {/* AUTHENTICATION GATE: CHỈ KHI ĐĂNG NHẬP MỚI THẤY NỘI DUNG */}
+      {/* OPEN GUEST STUDENT FLOW (NO ACCOUNT REQUIRED)            */}
       {/* ======================================================== */}
       {!currentUser ? (
-        <AuthScreen
-          onLoginSuccess={handleUserChange}
-          initialMode="login"
-        />
+        guestView === 'auth' ? (
+          <AuthScreen
+            onLoginSuccess={handleUserChange}
+            initialMode="login"
+            onBackToGuestPortal={() => setGuestView('portal')}
+          />
+        ) : guestView === 'testing' && activeExamForStudent && guestStudent ? (
+          <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6">
+            <StudentExamRoom
+              exam={activeExamForStudent}
+              currentUser={guestStudent}
+              autoStart={true}
+              isGuestSession={true}
+              onFinishSubmission={handleFinishSubmission}
+              onExitRoom={handleGuestExitRoom}
+            />
+          </main>
+        ) : guestView === 'join' && activeExamForStudent ? (
+          <main className="flex-1 w-full">
+            <PublicExamJoinScreen
+              exam={activeExamForStudent}
+              currentUser={null}
+              onEnterExamRoom={handleGuestEnterExamRoom}
+              onBack={() => {
+                setActiveExamForStudent(null);
+                setGuestView('portal');
+                clearUrlCodeParam();
+              }}
+              onOpenLogin={() => setGuestView('auth')}
+            />
+          </main>
+        ) : (
+          <main className="flex-1 w-full">
+            <GuestExamPortal
+              exams={exams}
+              isLoadingCloud={isInitialCloudLoading}
+              initialCodeError={guestCodeError}
+              onSelectExam={handleGuestSelectExam}
+              onJoinByCode={handleGuestJoinByCode}
+              onOpenTeacherLogin={() => setGuestView('auth')}
+              onOpenSampleGuide={() => setIsSampleGuideOpen(true)}
+            />
+          </main>
+        )
       ) : (
-        /* Main Body Content Container - ONLY WHEN LOGGED IN */
+        /* Main Body Content Container - LOGGED IN TEACHER OR ACCOUNT STUDENT */
         <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6">
           {/* Realtime User Status & Cloud Sync Banner */}
           <div className="mb-6 p-3.5 rounded-2xl bg-gradient-to-r from-orange-500/10 via-amber-500/10 to-blue-500/10 border border-orange-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
@@ -380,7 +507,8 @@ export default function App() {
                     const res = await StorageService.syncWithCloud();
                     setExams(StorageService.getExams());
                     setSubmissions(StorageService.getSubmissions());
-                    alert(`Đồng bộ thành công! Hiện có ${res.examCount} đề thi, ${res.submissionCount} bài làm và ${res.userCount} tài khoản trên Cloud.`);
+                    setSyncStatusMsg(`Đồng bộ thành công: ${res.examCount} đề thi, ${res.submissionCount} bài làm.`);
+                    setTimeout(() => setSyncStatusMsg(''), 4000);
                   }}
                   className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 text-slate-700 font-bold border border-slate-200 shadow-2xs flex items-center gap-1.5 transition-all text-xs cursor-pointer"
                 >
@@ -509,15 +637,26 @@ export default function App() {
         }}
       />
 
+      {/* Sample Exam Guide & Word (.docx) Download Modal (accessible from Guest Portal & Navbar) */}
+      <SampleExamGuideModal
+        isOpen={isSampleGuideOpen}
+        onClose={() => setIsSampleGuideOpen(false)}
+      />
+
+      {/* Inline Sync Toast */}
+      {syncStatusMsg && (
+        <div className="fixed bottom-6 right-6 z-50 bg-slate-900 text-white px-4 py-3 rounded-xl shadow-lg flex items-center gap-2 text-xs font-semibold border border-slate-700">
+          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          <span>{syncStatusMsg}</span>
+        </div>
+      )}
+
       {/* Global Footer */}
       <footer className="mt-auto border-t border-slate-200/80 bg-white/80 backdrop-blur-xs py-8 px-4 text-center text-xs text-slate-500">
         <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4">
           <div className="flex items-center gap-2">
-            <span className="w-6 h-6 rounded-lg bg-blue-600 text-white font-black text-xs flex items-center justify-center">
-              AI
-            </span>
             <span className="font-bold text-slate-700">
-              Giáo viên thời đại AI - Hệ Thống Tạo Đề Thi & Khảo Thí Thông Minh
+              Giáo viên thời đại AI · Hệ Thống Tạo Đề Thi & Khảo Thí Thông Minh
             </span>
           </div>
 
@@ -536,7 +675,7 @@ export default function App() {
                 >
                   Sửa thông tin ({currentUser.fullName})
                 </button>
-                <span>•</span>
+                <span>·</span>
                 <button
                   type="button"
                   onClick={handleLogout}
@@ -546,13 +685,23 @@ export default function App() {
                 </button>
               </>
             ) : (
-              <button
-                type="button"
-                onClick={() => handleOpenAccountModal('login')}
-                className="text-blue-600 hover:text-blue-700 font-bold hover:underline cursor-pointer"
-              >
-                Đăng nhập
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => setIsSampleGuideOpen(true)}
+                  className="text-slate-600 hover:text-slate-900 font-semibold hover:underline cursor-pointer"
+                >
+                  Đề mẫu (.docx)
+                </button>
+                <span>·</span>
+                <button
+                  type="button"
+                  onClick={() => setGuestView('auth')}
+                  className="text-blue-600 hover:text-blue-700 font-bold hover:underline cursor-pointer"
+                >
+                  Đăng nhập Giáo viên
+                </button>
+              </>
             )}
             {currentUser?.role === 'teacher' && (
               <>
