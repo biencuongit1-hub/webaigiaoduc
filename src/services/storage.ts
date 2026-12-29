@@ -4,6 +4,8 @@ import {
   saveExamToFirestore, 
   deleteExamFromFirestore, 
   deleteSubmissionsForExamFromFirestore,
+  deleteAllExamsFromFirestore,
+  deleteAllSubmissionsFromFirestore,
   saveSubmissionToFirestore, 
   getExamsFromFirestore, 
   getSubmissionsFromFirestore,
@@ -417,15 +419,9 @@ export const StorageService = {
     try {
       const data = localStorage.getItem(EXAMS_STORAGE_KEY);
       if (!data) {
-        const hasSeeded = localStorage.getItem(SEEDED_INITIAL_KEY);
-        // Only seed once. If user has initialized and deleted everything, do not resurrect!
-        if (!hasSeeded) {
-          localStorage.setItem(SEEDED_INITIAL_KEY, 'true');
-          const initial = INITIAL_SAMPLE_EXAMS.filter(e => !deleted.has(e.id));
-          localStorage.setItem(EXAMS_STORAGE_KEY, JSON.stringify(initial));
-          initial.forEach(ex => saveExamToFirestore(ex).catch(() => {}));
-          return initial;
-        }
+        // Never auto-seed sample exams into Firestore or localStorage on empty state
+        localStorage.setItem(SEEDED_INITIAL_KEY, 'true');
+        localStorage.setItem(EXAMS_STORAGE_KEY, JSON.stringify([]));
         return [];
       }
       const list: Exam[] = JSON.parse(data);
@@ -433,6 +429,15 @@ export const StorageService = {
     } catch {
       return [];
     }
+  },
+
+  replaceLocalExamsCache(exams: Exam[]): void {
+    localStorage.setItem(SEEDED_INITIAL_KEY, 'true');
+    localStorage.setItem(EXAMS_STORAGE_KEY, JSON.stringify(exams));
+  },
+
+  replaceLocalSubmissionsCache(submissions: ExamSubmission[]): void {
+    localStorage.setItem(SUBMISSIONS_STORAGE_KEY, JSON.stringify(submissions));
   },
 
   async saveExam(exam: Exam): Promise<void> {
@@ -485,6 +490,29 @@ export const StorageService = {
     }
   },
 
+  async deleteAllExams(): Promise<{ deletedExams: number; deletedSubmissions: number }> {
+    // Mark all currently known exams as deleted so nothing resurrects locally
+    const existing = this.getExams();
+    existing.forEach((e) => this.addDeletedExamId(e.id));
+
+    // Clear local cache immediately
+    localStorage.setItem(SEEDED_INITIAL_KEY, 'true');
+    localStorage.setItem(EXAMS_STORAGE_KEY, JSON.stringify([]));
+    localStorage.setItem(SUBMISSIONS_STORAGE_KEY, JSON.stringify([]));
+
+    try {
+      const [deletedExams, deletedSubmissions] = await Promise.all([
+        deleteAllExamsFromFirestore(),
+        deleteAllSubmissionsFromFirestore()
+      ]);
+      console.log(`[Firebase] Đã xóa toàn bộ ${deletedExams} đề thi và ${deletedSubmissions} bài làm khỏi Firestore.`);
+      return { deletedExams, deletedSubmissions };
+    } catch (err) {
+      console.warn('[Firebase] Lỗi xóa toàn bộ đề thi từ Firestore:', err);
+      return { deletedExams: 0, deletedSubmissions: 0 };
+    }
+  },
+
   getExamById(id: string): Exam | undefined {
     return this.getExams().find((e) => e.id === id);
   },
@@ -526,13 +554,12 @@ export const StorageService = {
     try {
       const data = localStorage.getItem(SUBMISSIONS_STORAGE_KEY);
       if (!data) {
-        localStorage.setItem(SUBMISSIONS_STORAGE_KEY, JSON.stringify(INITIAL_SAMPLE_SUBMISSIONS));
-        INITIAL_SAMPLE_SUBMISSIONS.forEach(sub => saveSubmissionToFirestore(sub).catch(() => {}));
-        return INITIAL_SAMPLE_SUBMISSIONS;
+        localStorage.setItem(SUBMISSIONS_STORAGE_KEY, JSON.stringify([]));
+        return [];
       }
       return JSON.parse(data);
     } catch {
-      return INITIAL_SAMPLE_SUBMISSIONS;
+      return [];
     }
   },
 
@@ -783,46 +810,26 @@ export const StorageService = {
       await testConnection();
       const deletedIds = this.getDeletedExamIds();
       const cloudExamsRaw = await getExamsFromFirestore();
-      const cloudExams = cloudExamsRaw.filter(e => !deletedIds.has(e.id));
-      const localExams = this.getExams().filter(e => !deletedIds.has(e.id));
 
-      // Clean up any deleted exams that still exist in Firestore
+      // Clean up any locally deleted exams that still exist in Firestore
       for (const delId of deletedIds) {
         if (cloudExamsRaw.some(ce => ce.id === delId)) {
-          deleteExamFromFirestore(delId).catch(() => {});
+          await deleteExamFromFirestore(delId).catch(() => {});
         }
       }
 
-      // Merge cloud exams with local exams
-      const examMap = new Map<string, Exam>();
-      localExams.forEach(e => examMap.set(e.id, e));
-      cloudExams.forEach(e => examMap.set(e.id, e));
+      // Firestore is the source of truth for exams: overwrite local cache so wiped/deleted exams never resurrect
+      const cloudExams = cloudExamsRaw.filter(e => !deletedIds.has(e.id));
+      localStorage.setItem(SEEDED_INITIAL_KEY, 'true');
+      localStorage.setItem(EXAMS_STORAGE_KEY, JSON.stringify(cloudExams));
 
-      // Push any local exam not yet in cloud to cloud
-      for (const exam of localExams) {
-        if (!cloudExams.some(ce => ce.id === exam.id)) {
-          await saveExamToFirestore(exam).catch(() => {});
-        }
-      }
-
-      const mergedExams = Array.from(examMap.values());
-      localStorage.setItem(EXAMS_STORAGE_KEY, JSON.stringify(mergedExams));
-
-      // Submissions
-      const cloudSubmissions = await getSubmissionsFromFirestore();
-      const localSubmissions = this.getSubmissions();
-      const subMap = new Map<string, ExamSubmission>();
-      localSubmissions.forEach(s => subMap.set(s.id, s));
-      cloudSubmissions.forEach(s => subMap.set(s.id, s));
-
-      for (const sub of localSubmissions) {
-        if (!cloudSubmissions.some(cs => cs.id === sub.id)) {
-          await saveSubmissionToFirestore(sub).catch(() => {});
-        }
-      }
-
-      const mergedSubs = Array.from(subMap.values());
-      localStorage.setItem(SUBMISSIONS_STORAGE_KEY, JSON.stringify(mergedSubs));
+      // Firestore is the source of truth for submissions
+      const cloudSubmissionsRaw = await getSubmissionsFromFirestore();
+      const validExamIds = new Set(cloudExams.map(e => e.id));
+      const cloudSubmissions = cloudSubmissionsRaw.filter(
+        s => !deletedIds.has(s.examId) && (validExamIds.size === 0 ? false : validExamIds.has(s.examId))
+      );
+      localStorage.setItem(SUBMISSIONS_STORAGE_KEY, JSON.stringify(cloudSubmissions));
 
       // Users
       const cloudUsers = await getUserProfilesFromFirestore();
@@ -840,8 +847,8 @@ export const StorageService = {
       localStorage.setItem(USERS_LIST_STORAGE_KEY, JSON.stringify(mergedUsers));
 
       return {
-        examCount: mergedExams.length,
-        submissionCount: mergedSubs.length,
+        examCount: cloudExams.length,
+        submissionCount: cloudSubmissions.length,
         userCount: mergedUsers.length
       };
     } catch (error) {

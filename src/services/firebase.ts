@@ -208,6 +208,36 @@ export async function deleteSubmissionsForExamFromFirestore(examId: string): Pro
   }
 }
 
+export async function deleteAllExamsFromFirestore(): Promise<number> {
+  const path = 'exams';
+  try {
+    const snapshot = await getDocs(collection(db, path));
+    const toDelete: Promise<void>[] = [];
+    snapshot.forEach((d) => {
+      toDelete.push(deleteDoc(doc(db, 'exams', d.id)));
+    });
+    await Promise.all(toDelete);
+    return snapshot.size;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function deleteAllSubmissionsFromFirestore(): Promise<number> {
+  const path = 'submissions';
+  try {
+    const snapshot = await getDocs(collection(db, path));
+    const toDelete: Promise<void>[] = [];
+    snapshot.forEach((d) => {
+      toDelete.push(deleteDoc(doc(db, 'submissions', d.id)));
+    });
+    await Promise.all(toDelete);
+    return snapshot.size;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 // Real-time listener for Exams
 export function subscribeToExams(callback: (exams: Exam[]) => void): () => void {
   const path = 'exams';

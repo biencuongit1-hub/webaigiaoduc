@@ -84,14 +84,18 @@ export default function App() {
       unsubExams = subscribeToExams((cloudExams) => {
         if (cloudExams) {
           const deleted = StorageService.getDeletedExamIds();
-          setExams(cloudExams.filter(e => !deleted.has(e.id)));
+          const filtered = cloudExams.filter(e => !deleted.has(e.id));
+          StorageService.replaceLocalExamsCache(filtered);
+          setExams(filtered);
           setIsInitialCloudLoading(false);
         }
       });
       unsubSubs = subscribeToSubmissions(undefined, (cloudSubs) => {
         if (cloudSubs) {
           const deleted = StorageService.getDeletedExamIds();
-          setSubmissions(cloudSubs.filter(s => !deleted.has(s.examId)));
+          const filtered = cloudSubs.filter(s => !deleted.has(s.examId));
+          StorageService.replaceLocalSubmissionsCache(filtered);
+          setSubmissions(filtered);
         }
       });
       unsubUsers = subscribeToUserProfiles((cloudUsers) => {
@@ -347,6 +351,13 @@ export default function App() {
     setSubmissions(StorageService.getSubmissions());
   };
 
+  // Handler: Delete ALL exams and submissions in Firestore & local cache
+  const handleDeleteAllExams = async () => {
+    await StorageService.deleteAllExams();
+    setExams([]);
+    setSubmissions([]);
+  };
+
   // Handler: Complete student submission
   const handleFinishSubmission = async (submission: ExamSubmission) => {
     await StorageService.saveSubmission(submission);
@@ -569,6 +580,7 @@ export default function App() {
               exams={exams}
               submissions={submissions}
               onDeleteExam={handleDeleteExam}
+              onDeleteAllExams={handleDeleteAllExams}
               onTakeExam={(id) => {
                 handleSelectExamForStudent(id);
               }}

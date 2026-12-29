@@ -32,6 +32,7 @@ interface ExamManagementProps {
   exams: Exam[];
   submissions: ExamSubmission[];
   onDeleteExam: (id: string) => void;
+  onDeleteAllExams?: () => Promise<void> | void;
   onTakeExam: (id: string) => void;
   onUpdateSubmission?: (submission: ExamSubmission) => void;
   onCreateNew: () => void;
@@ -41,6 +42,7 @@ export const ExamManagement: React.FC<ExamManagementProps> = ({
   exams,
   submissions,
   onDeleteExam,
+  onDeleteAllExams,
   onTakeExam,
   onUpdateSubmission,
   onCreateNew
@@ -68,6 +70,8 @@ export const ExamManagement: React.FC<ExamManagementProps> = ({
   // Delete modal state
   const [examToDelete, setExamToDelete] = useState<Exam | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [showDeleteAllModal, setShowDeleteAllModal] = useState(false);
+  const [isDeletingAll, setIsDeletingAll] = useState(false);
   const [deleteSuccessToast, setDeleteSuccessToast] = useState('');
 
   // Keep selectedExamId in sync with available exams
@@ -294,11 +298,21 @@ export const ExamManagement: React.FC<ExamManagementProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2.5 flex-wrap">
+          {exams.length > 0 && onDeleteAllExams && (
+            <button
+              type="button"
+              onClick={() => setShowDeleteAllModal(true)}
+              className="px-3.5 py-2.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-xs flex items-center gap-1.5 transition-all cursor-pointer"
+            >
+              <Trash2 className="w-4 h-4" />
+              <span>Xóa toàn bộ đề ({exams.length})</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onCreateNew}
-            className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs shadow-md shadow-blue-500/20 flex items-center gap-1.5 transition-all"
+            className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs shadow-md shadow-blue-500/20 flex items-center gap-1.5 transition-all cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             <span>Tạo Đề Thi Mới</span>
@@ -1234,6 +1248,60 @@ export const ExamManagement: React.FC<ExamManagementProps> = ({
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>{isDeleting ? 'Đang xóa...' : 'Xác nhận xóa vĩnh viễn'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: XÁC NHẬN XÓA TOÀN BỘ ĐỀ THI TRONG DATABASE */}
+      {showDeleteAllModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4 animate-in fade-in zoom-in-95 duration-150">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <h3 className="text-lg font-bold text-slate-900">
+                  Xóa toàn bộ đề thi trong Database?
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Thao tác này sẽ xóa vĩnh viễn tất cả <strong>{exams.length} đề thi</strong> cùng toàn bộ bài làm học sinh liên quan trên Firebase Firestore.
+                </p>
+              </div>
+            </div>
+
+            <p className="text-xs text-rose-600 font-semibold bg-rose-50 p-3 rounded-xl border border-rose-200">
+              Lưu ý: Tài khoản giáo viên vẫn được giữ nguyên. Toàn bộ đề thi đã xóa sẽ không thể khôi phục và không tự động tạo lại.
+            </p>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setShowDeleteAllModal(false)}
+                disabled={isDeletingAll}
+                className="px-4 py-2 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 font-bold text-xs transition-colors cursor-pointer"
+              >
+                Hủy bỏ
+              </button>
+              <button
+                type="button"
+                disabled={isDeletingAll}
+                onClick={async () => {
+                  if (!onDeleteAllExams) return;
+                  setIsDeletingAll(true);
+                  await onDeleteAllExams();
+                  setSelectedExamId('');
+                  setIsDeletingAll(false);
+                  setShowDeleteAllModal(false);
+                  setDeleteSuccessToast('Đã xóa toàn bộ đề thi và bài làm khỏi Database!');
+                  setTimeout(() => setDeleteSuccessToast(''), 4500);
+                }}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{isDeletingAll ? 'Đang xóa toàn bộ...' : 'Xóa toàn bộ ngay'}</span>
               </button>
             </div>
           </div>
