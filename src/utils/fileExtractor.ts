@@ -46,18 +46,31 @@ export async function extractTextFromFile(file: File): Promise<ExtractedDocument
     };
   }
 
-  // 2. Word Files (.docx): Extract text and embedded diagrams/images
+  // 2. Word Files (.docx): Extract text, tables, underlined answer markers, and embedded diagrams/images
   if (extension === 'docx') {
     const arrayBuffer = await file.arrayBuffer();
     const extractedImages: string[] = [];
     const imageMap: Record<string, string> = {};
     let imageCounter = 1;
 
+    const decodeHtmlEntities = (str: string): string =>
+      str
+        .replace(/&nbsp;/gi, ' ')
+        .replace(/&amp;/gi, '&')
+        .replace(/&lt;/gi, '<')
+        .replace(/&gt;/gi, '>')
+        .replace(/&quot;/gi, '"')
+        .replace(/&#39;|&apos;/gi, "'")
+        .replace(/&#(\d+);/g, (_m, dec) => String.fromCharCode(Number(dec)))
+        .replace(/&#x([0-9a-f]+);/gi, (_m, hex) => String.fromCharCode(parseInt(hex, 16)))
+        .replace(/\u00A0/g, ' ');
+
     let finalExamText = '';
     try {
       const htmlResult = await mammoth.convertToHtml(
         { arrayBuffer },
         {
+          styleMap: ['u => u'],
           convertImage: mammoth.images.imgElement((image) => {
             return image.read('base64').then((imageBuffer) => {
               const dataUrl = `data:${image.contentType};base64,${imageBuffer}`;
@@ -82,14 +95,35 @@ export async function extractTextFromFile(file: File): Promise<ExtractedDocument
           return `\n${token}\n`;
         });
 
+        // Convert Word underlined option markers (e.g. <u>A.</u>, <u><strong>B.</strong></u>, <u>C</u>.) into *A., *B., *C., *D.
+        // Only apply when a block/paragraph has an underlined option letter (standard Vietnamese Word exam format)
+        textWithImages = textWithImages.replace(
+          /<u>\s*(?:<(?:strong|b|em|i|span)[^>]*>\s*)*([A-D])(\s*[\.:\)])?([\s\S]*?)<\/u>(\s*[\.:\)])?/g,
+          (fullMatch, letter: string, punctInside: string | undefined, restInside: string, punctAfter: string | undefined) => {
+            const cleanRest = restInside.replace(/<[^>]+>/g, '');
+            const punct = (punctInside || punctAfter || '').trim();
+            // Match cases like <u>A.</u>, <u>A</u>., <u>A. Nội dung đáp án</u>
+            if (punct) {
+              return `*${letter}${punct}${cleanRest}`;
+            }
+            return fullMatch;
+          }
+        );
+
         textWithImages = textWithImages
           .replace(/<\/p>/gi, '\n')
           .replace(/<br\s*\/?>/gi, '\n')
           .replace(/<\/div>/gi, '\n')
+          .replace(/<\/li>/gi, '\n')
           .replace(/<\/tr>/gi, '\n')
-          .replace(/<\/td>/gi, '   ')
+          .replace(/<\/t[dh]>/gi, '\t')
           .replace(/<[^>]+>/g, '');
-        finalExamText = textWithImages.replace(/\n{3,}/g, '\n\n').trim();
+
+        finalExamText = decodeHtmlEntities(textWithImages)
+          .normalize('NFC')
+          .replace(/[ \t]+\n/g, '\n')
+          .replace(/\n{3,}/g, '\n\n')
+          .trim();
       }
     } catch {
       // Ignore html conversion error, fallback to raw text
@@ -97,7 +131,7 @@ export async function extractTextFromFile(file: File): Promise<ExtractedDocument
 
     if (!finalExamText) {
       const rawResult = await mammoth.extractRawText({ arrayBuffer });
-      finalExamText = rawResult.value;
+      finalExamText = rawResult.value.replace(/\u00A0/g, ' ').normalize('NFC');
     }
 
     return {

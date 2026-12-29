@@ -46,8 +46,12 @@ export function parseRawExamText(
     };
   }
 
-  // Pre-clean line endings and standard spaces
+  // Pre-clean line endings, HTML nbsp, non-breaking spaces, and normalize Vietnamese Unicode to NFC!
+  // (Critical: Vietnamese keyboards/Word often produce NFD combining accents like "HẾT", "ĐÁP ÁN", "Câu")
   const normalizedText = rawText
+    .normalize('NFC')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/\u00A0/g, ' ')
     .replace(/\r\n/g, '\n')
     .replace(/\r/g, '\n')
     .replace(/[\u200B-\u200D\uFEFF]/g, '')
@@ -61,11 +65,79 @@ export function parseRawExamText(
   const essayAnswerKeyMap: Record<number, string> = {};
   const explanationMap: Record<number, string> = {};
 
+  // Helper: extract MC & essay answer keys from ANY answer section (after HẾT or BẢNG ĐÁP ÁN)
+  const extractAnswerKeysFromSection = (section: string) => {
+    if (!section.trim()) return;
+
+    // A. Horizontal 2-row table answer keys (super common in Vietnamese Word .docx exams):
+    // Row 1: "Câu    1   2   3   4   5   6   7   8"
+    // Row 2: "Đáp án B   D   A   C   D   B   A   C"
+    const lines = section.split('\n').map(l => l.trim()).filter(Boolean);
+    for (let i = 0; i < lines.length - 1; i++) {
+      const currLine = lines[i];
+      const nextLine = lines[i + 1];
+
+      // Strip leading row labels like "Câu", "Câu hỏi", "STT", "Đáp án", "Mã đề 101"
+      const currCleaned = currLine.replace(/^(?:câu\s*hỏi|câu|stt|mã\s*đề\s*\w*|bài)\s*[:\-|]?/i, '').trim();
+      const nextCleaned = nextLine.replace(/^(?:đáp\s*án(?:\s*đúng)?|chọn|trả\s*lời|kết\s*quả|key)\s*[:\-|]?/i, '').trim();
+
+      const numTokens = currCleaned.split(/[\t|,;\s]+/).filter(Boolean);
+      const ansTokens = nextCleaned.split(/[\t|,;\s]+/).filter(Boolean);
+
+      if (
+        numTokens.length >= 2 &&
+        ansTokens.length >= 2 &&
+        numTokens.every(t => /^\d{1,3}\.?$/.test(t)) &&
+        ansTokens.every(t => /^[A-D]\.?$/i.test(t))
+      ) {
+        const pairCount = Math.min(numTokens.length, ansTokens.length);
+        for (let k = 0; k < pairCount; k++) {
+          const qNum = parseInt(numTokens[k], 10);
+          const opt = ansTokens[k].replace('.', '').toUpperCase();
+          if (!isNaN(qNum) && opt) {
+            answerKeyMap[qNum] = opt;
+          }
+        }
+        i++; // skip paired answer row
+      }
+    }
+
+    // B. Inline / vertical / tab-separated MC pairs:
+    // Supports: "1.D", "1. D", "1-D", "1: D", "1) D", "(1) D", "1D", "1\tD", "Câu 1. D", "Câu 1: D", "Câu 1 (D)"
+    const mcPairRegex = /(?:(?:câu|bài|question)\s*|\((?=\d+\))|(?:^|[\s,;|(\t]))(\d{1,3})\)?\s*(?:[\.\:_\-–—\)\/\t]+|\s+|(?=[A-D](?:$|[\s,;.|\t\)])))(\(?[A-D]\)?)(?=$|[\s,;.|\t\)\-–—])/gi;
+    for (const match of section.matchAll(mcPairRegex)) {
+      const qNum = parseInt(match[1], 10);
+      const opt = match[2].replace(/[()]/g, '').toUpperCase();
+      if (!isNaN(qNum) && qNum > 0 && qNum <= 300 && /^[A-D]$/.test(opt)) {
+        answerKeyMap[qNum] = opt;
+      }
+    }
+
+    // C. Essay answers (câu 37. câu trả lời, Câu 37: câu trả lời, 37. câu trả lời)
+    const essayMatches = section.matchAll(
+      /(?:^|\n)\s*(?:(?:câu|bài|question)\s*(\d+)|\b(\d+)\b)\s*[\.:\)\-–—]+\s*([\s\S]*?)(?=(?:\n\s*(?:(?:câu|bài|question)\s*\d+|\b\d+\b)\s*[\.:\)\-–—]+)|$)/gi
+    );
+    for (const match of essayMatches) {
+      const qNum = parseInt(match[1] || match[2], 10);
+      let content = match[3].trim();
+      content = content.replace(/(?:---+|\*\*\*+|===+)?\s*(?:HƯỚNG\s*DẪN\s*COI|CÁN\s*BỘ\s*COI\s*THI|THÍ\s*SINH\s*KHÔNG)[\s\S]*$/i, '').trim();
+
+      if (!isNaN(qNum) && content) {
+        if (/^[A-D]\.?$/i.test(content)) {
+          if (!answerKeyMap[qNum]) {
+            answerKeyMap[qNum] = content.replace('.', '').toUpperCase();
+          }
+        } else if (!/^(?:\d+[\.\-:\s]+[A-D](?:\s|$))+/i.test(content)) {
+          essayAnswerKeyMap[qNum] = content;
+          explanationMap[qNum] = content;
+        }
+      }
+    }
+  };
+
   // 1. Detect if answers are placed after the last "HẾT" of the exam
-  // Format:
-  // - Trắc nghiệm: 1.D (e.g. 1.D  2.B  3.A ...)
-  // - Tự luận: câu 37. câu trả lời
-  const hetRegex = /(?:\n|^)\s*(?:[-=*~_#]{2,}\s*)?HẾT(?:\s*[-=*~_#]{2,})?\s*(?:\.|\b)(?:[^\n]*)/gi;
+  // Supports "--- HẾT ---", "—HẾT—", "………HẾT………", "(HẾT)", "Hết.", etc. (never crosses newline!)
+  const hetRegex = /(?:^|\n)[ \t]*[-=*~_#\.…–—\(\[ \t]*HẾT[-=*~_#\.…–—\)\] \t]*(?:[^\n]{0,60})(?=\n|$)/gi;
   let lastHetMatch: RegExpExecArray | null = null;
   let matchHet: RegExpExecArray | null;
   while ((matchHet = hetRegex.exec(normalizedText)) !== null) {
@@ -77,9 +149,9 @@ export function parseRawExamText(
   let textAfterHet = '';
   if (lastHetMatch) {
     const candidateAfter = normalizedText.slice(lastHetMatch.index + lastHetMatch[0].length).trim();
-    // Check if after HẾT there are answers: "1.D", "câu 37.", "ĐÁP ÁN", etc.
-    const hasAnswersAfter = 
-      /(?:(?:câu|bài|question)\s*\d+|\b\d+\b)[\.:\s\-–—]+(?:[A-D]\b|[\s\S]{3,})/i.test(candidateAfter) ||
+    // Check if after HẾT there are answers: "1.D", "1D", "câu 37.", 2-row table, "ĐÁP ÁN", etc.
+    const hasAnswersAfter =
+      /(?:(?:câu|bài|question)\s*\d+|\b\d+)[\.:\)\s\-–—\t]*(?:[A-D]\b|[\s\S]{3,})/i.test(candidateAfter) ||
       /(?:ĐÁP\s*ÁN|BẢNG\s*ĐÁP\s*ÁN|LỜI\s*GIẢI|HƯỚNG\s*DẪN)/i.test(candidateAfter);
 
     if (hasAnswersAfter) {
@@ -90,34 +162,7 @@ export function parseRawExamText(
 
   // Parse answers after HẾT
   if (textAfterHet) {
-    // 1a. Multiple Choice answers (1.D, 1-D, 1: D, Câu 1. D, 1. D)
-    const mcMatches = textAfterHet.matchAll(/(?:(?:câu|bài|question)\s*|(?:\b|^))(\d+)[\.\s:_\-–—]+([A-D])\b(?!\s*[\w\u00C0-\u024F])/gi);
-    for (const match of mcMatches) {
-      const qNum = parseInt(match[1], 10);
-      const opt = match[2].toUpperCase();
-      if (!isNaN(qNum) && opt) {
-        answerKeyMap[qNum] = opt;
-      }
-    }
-
-    // 1b. Essay answers (câu 37. câu trả lời, Câu 37: câu trả lời, 37. câu trả lời)
-    const essayMatches = textAfterHet.matchAll(/(?:^|\n)\s*(?:(?:câu|bài|question)\s*(\d+)|\b(\d+)\b)\s*[\.:\s\-–—]+\s*([\s\S]*?)(?=(?:\n\s*(?:(?:câu|bài|question)\s*\d+|\b\d+\b)\s*[\.:\s\-–—]+)|$)/gi);
-    for (const match of essayMatches) {
-      const qNum = parseInt(match[1] || match[2], 10);
-      let content = match[3].trim();
-      content = content.replace(/(?:---+|\*\*\*+|===+)?\s*(?:HƯỚNG\s*DẪN|CÁN\s*BỘ\s*COI\s*THI|THÍ\s*SINH)[\s\S]*$/i, '').trim();
-
-      if (!isNaN(qNum) && content) {
-        if (/^[A-D]$/i.test(content)) {
-          if (!answerKeyMap[qNum]) {
-            answerKeyMap[qNum] = content.toUpperCase();
-          }
-        } else {
-          essayAnswerKeyMap[qNum] = content;
-          explanationMap[qNum] = content;
-        }
-      }
-    }
+    extractAnswerKeysFromSection(textAfterHet);
   }
 
   // 2. Separate "HƯỚNG DẪN GIẢI CHI TIẾT" / "LỜI GIẢI CHI TIẾT" / "GIẢI CHI TIẾT" if present in mainExamText
@@ -128,33 +173,13 @@ export function parseRawExamText(
     mainExamText = mainExamText.slice(0, solutionSplitIndex);
   }
 
-  // 3. Extract "BẢNG ĐÁP ÁN" / "ĐÁP ÁN" table in mainExamText if present
-  const answerKeyHeaderRegex = /(?:\n|^)\s*(?:BẢNG\s*ĐÁP\s*ÁN|PHIẾU\s*ĐÁP\s*ÁN|ĐÁP\s*ÁN\s*(?:TRẮC\s*NGHIỆM)?|ANSWER\s*KEY)[\s:_\-]*\n?/i;
+  // 3. Extract "BẢNG ĐÁP ÁN" / "ĐÁP ÁN" / "HƯỚNG DẪN CHẤM" table in mainExamText if present
+  const answerKeyHeaderRegex = /(?:\n|^)\s*(?:BẢNG\s*ĐÁP\s*ÁN|PHIẾU\s*ĐÁP\s*ÁN|ĐÁP\s*ÁN\s*(?:TRẮC\s*NGHIỆM|VÀ\s*BIỂU\s*ĐIỂM|THAM\s*KHẢO|ĐỀ\s*THI)?|HƯỚNG\s*DẪN\s*CHẤM|ANSWER\s*KEY)[\s:_\-–—]*\n?/i;
   const answerKeyIndex = mainExamText.search(answerKeyHeaderRegex);
-  if (answerKeyIndex !== -1) {
+  if (answerKeyIndex !== -1 && answerKeyIndex > 50) {
     const keySection = mainExamText.slice(answerKeyIndex);
     mainExamText = mainExamText.slice(0, answerKeyIndex);
-
-    // Multiple choice in keySection
-    const keyMatches = keySection.matchAll(/(?:(?:câu|bài|question)\s*|(?:\b|^))(\d+)[\.\s:_\-–—]+([A-D])\b(?!\s*[\w\u00C0-\u024F])/gi);
-    for (const match of keyMatches) {
-      const qNum = parseInt(match[1], 10);
-      const opt = match[2].toUpperCase();
-      if (!isNaN(qNum) && opt) {
-        answerKeyMap[qNum] = opt;
-      }
-    }
-
-    // Essay answers in keySection (câu 37. câu trả lời)
-    const essayKeyMatches = keySection.matchAll(/(?:^|\n)\s*(?:câu|bài|question)\s*(\d+)[\.:\s\-–—]+\s*([\s\S]*?)(?=(?:\n\s*(?:câu|bài|question)\s*\d+[\.:\s\-–—]+)|$)/gi);
-    for (const match of essayKeyMatches) {
-      const qNum = parseInt(match[1], 10);
-      const content = match[2].trim();
-      if (!isNaN(qNum) && content && !/^[A-D]$/i.test(content)) {
-        essayAnswerKeyMap[qNum] = content;
-        explanationMap[qNum] = content;
-      }
-    }
+    extractAnswerKeysFromSection(keySection);
   }
 
   // 4. Extract Detailed Explanations by Question number from solutionText
@@ -255,6 +280,14 @@ export function parseRawExamText(
 
   if (allQuestions.length === 0) {
     errors.push('Không nhận diện được câu hỏi nào. Vui lòng kiểm tra đề thi có định dạng "Câu 1:", "A.", "B.", "C.", "D." hoặc "Câu 1: [Tự luận]".');
+  } else if (
+    parsedMcQuestions.length >= 3 &&
+    Object.keys(answerKeyMap).length === 0 &&
+    parsedMcQuestions.every((q) => q.correctOptionId === 'A')
+  ) {
+    errors.push(
+      'Chưa tìm thấy bảng đáp án hoặc đánh dấu đáp án đúng (gạch chân / dấu *) trong file đề thi — hệ thống đang tạm để đáp án A. Thầy/cô hãy thêm bảng đáp án sau chữ HẾT (VD: 1.D 2.B 3.C) hoặc bấm nút "Tự bổ sung đáp án sau chữ HẾT"!'
+    );
   }
 
   // 7. Calculate and distribute points
@@ -454,8 +487,9 @@ function parseMultipleChoiceBlocks(
 
     // Check if block has options A, B, C, D
     if (/[A-D][\.:\)]/i.test(blockContent)) {
-      const externalExpl = explanationMap[qNum];
-      const parsedQ = parseSingleMultipleChoiceBlock(blockContent, qNum, answerKeyMap[qNum], externalExpl, imageMap, defaultImages, levelTag);
+      const externalExpl = explanationMap[qNum] || explanationMap[autoOrder];
+      const externalAns = answerKeyMap[qNum] || answerKeyMap[autoOrder];
+      const parsedQ = parseSingleMultipleChoiceBlock(blockContent, qNum, externalAns, externalExpl, imageMap, defaultImages, levelTag);
       if (parsedQ) {
         mcQuestions.push(parsedQ);
         autoOrder++;
@@ -609,8 +643,11 @@ function parseSingleMultipleChoiceBlock(
     }
   }
 
-  // Inline answer or explanation
-  const answerMatch = normalizedBlock.match(/(?:Đáp\s*án\s*(?:đúng)?|Chọn)[\s:_\-]*([A-D])\b/i);
+  // Inline explicit answer (ONLY match on same line, never cross newline into "A. option text"!)
+  let markedCorrectOption: string | null = null;
+  const answerMatch = normalizedBlock.match(
+    /(?:^|\n)[ \t]*(?:Đáp\s*án(?:\s*đúng)?(?:\s*là)?|Chọn(?:\s*đáp\s*án)?)[ \t]*[:=\-–—]?[ \t]*([A-D])(?=[ \t]*(?:$|\n|\.(?:[ \t]*$|[ \t]*\n)))/im
+  );
   if (answerMatch) {
     inlineCorrectOption = answerMatch[1].toUpperCase();
   }
@@ -658,7 +695,7 @@ function parseSingleMultipleChoiceBlock(
     }
 
     if (isMarked) {
-      inlineCorrectOption = letter;
+      markedCorrectOption = letter;
     }
 
     // Deduplicate options by letter so a question never has duplicate option IDs
@@ -682,7 +719,8 @@ function parseSingleMultipleChoiceBlock(
     return null;
   }
 
-  const finalCorrect = inlineCorrectOption || externalAnswer || (options[0] ? options[0].id : 'A');
+  // Priority: explicit * / [x] / underline marker > external answer key table (after HẾT / BẢNG ĐÁP ÁN) > inline "Đáp án: X" > fallback A
+  const finalCorrect = markedCorrectOption || externalAnswer || inlineCorrectOption || (options[0] ? options[0].id : 'A');
 
   return {
     id: `q_mc_${qOrder}_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
